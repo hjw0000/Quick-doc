@@ -206,7 +206,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun applyFilterAndSort() {
         val rawQuery = etSearch.text?.toString()?.trim() ?: ""
-        val tokens = if (rawQuery.isEmpty()) emptyList() else rawQuery.split(Regex("\s+"))
+        val tokens = if (rawQuery.isEmpty()) emptyList() else rawQuery.split(Regex("\\s+"))
 
         val filtered = allDocs.filter { item ->
             if (selectedCategory != DocCategory.ALL && item.category != selectedCategory) {
@@ -299,8 +299,7 @@ class MainActivity : AppCompatActivity() {
                     2 -> {
                         val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                         cm.setPrimaryClip(ClipData.newPlainText("path", item.file.absolutePath))
-                        Toast.makeText(this, "경로를 복사했습니다:
-${item.relativeFolder}", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(this, "경로를 복사했습니다: ${item.relativeFolder}", Toast.LENGTH_SHORT).show()
                     }
                 }
             }
