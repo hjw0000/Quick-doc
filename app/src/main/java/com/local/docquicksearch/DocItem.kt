@@ -28,5 +28,7 @@ data class DocItem(
     val relativeFolder: String,
     val folderLower: String,
     val sizeBytes: Long,
-    val lastModified: Long
+    val lastModified: Long,
+    val bodySnippet: String? = null,
+    val bodyMatchStatus: String? = null
 )

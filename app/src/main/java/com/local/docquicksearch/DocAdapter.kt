@@ -1,6 +1,12 @@
 package com.local.docquicksearch
 
+import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.style.BackgroundColorSpan
+import android.text.style.ForegroundColorSpan
+import android.text.style.StyleSpan
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -18,10 +24,12 @@ class DocAdapter(
 ) : RecyclerView.Adapter<DocAdapter.DocViewHolder>() {
 
     private var items: List<DocItem> = emptyList()
+    private var highlightTokens: List<String> = emptyList()
     private val dateFmt = SimpleDateFormat("yy.MM.dd HH:mm", Locale.KOREA)
 
-    fun submitList(newItems: List<DocItem>) {
+    fun submitList(newItems: List<DocItem>, tokensToHighlight: List<String> = emptyList()) {
         items = newItems
+        highlightTokens = tokensToHighlight.filter { it.isNotEmpty() }
         notifyDataSetChanged()
     }
 
@@ -43,6 +51,7 @@ class DocAdapter(
         private val tvName: TextView = itemView.findViewById(R.id.tvName)
         private val tvFolder: TextView = itemView.findViewById(R.id.tvFolder)
         private val tvMeta: TextView = itemView.findViewById(R.id.tvMeta)
+        private val tvSnippet: TextView = itemView.findViewById(R.id.tvSnippet)
 
         init {
             ivThumb.clipToOutline = true
@@ -78,6 +87,66 @@ class DocAdapter(
 
             tvName.text = item.name
             tvFolder.text = item.relativeFolder
+
+            val snippet = item.bodySnippet
+            if (!item.isImage && !snippet.isNullOrEmpty()) {
+                tvSnippet.visibility = View.VISIBLE
+                val prefix = if (item.bodyMatchStatus == IndexStatus.OK_PREVIEW.code) {
+                    "[HWP 미리보기] "
+                } else {
+                    ""
+                }
+                val ssb = SpannableStringBuilder(prefix + snippet)
+                if (prefix.isNotEmpty()) {
+                    ssb.setSpan(
+                        ForegroundColorSpan(ContextCompat.getColor(itemView.context, R.color.badge_hwp)),
+                        0,
+                        prefix.length,
+                        Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                    )
+                    ssb.setSpan(
+                        StyleSpan(Typeface.BOLD),
+                        0,
+                        prefix.length,
+                        Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                    )
+                }
+                val hlColor = ContextCompat.getColor(itemView.context, R.color.highlight_yellow)
+                val darkColor = ContextCompat.getColor(itemView.context, R.color.text_primary)
+                val fullLower = (prefix + snippet).lowercase(Locale.ROOT)
+                val searchStartBase = prefix.length
+
+                for (tok in highlightTokens) {
+                    val tokLower = tok.lowercase(Locale.ROOT)
+                    if (tokLower.isEmpty() || KoreanChosung.isChosungOnly(tokLower)) continue
+                    var idx = fullLower.indexOf(tokLower, searchStartBase)
+                    while (idx >= 0 && idx + tokLower.length <= ssb.length) {
+                        ssb.setSpan(
+                            BackgroundColorSpan(hlColor),
+                            idx,
+                            idx + tokLower.length,
+                            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                        )
+                        ssb.setSpan(
+                            ForegroundColorSpan(darkColor),
+                            idx,
+                            idx + tokLower.length,
+                            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                        )
+                        ssb.setSpan(
+                            StyleSpan(Typeface.BOLD),
+                            idx,
+                            idx + tokLower.length,
+                            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                        )
+                        idx = fullLower.indexOf(tokLower, idx + tokLower.length)
+                    }
+                }
+                tvSnippet.text = ssb
+            } else {
+                tvSnippet.visibility = View.GONE
+                tvSnippet.text = ""
+            }
 
             itemView.setOnClickListener { onClick(item) }
             itemView.setOnLongClickListener {

@@ -4,6 +4,7 @@
     <color name="navy_dark">#0A1C2E</color>
     <color name="navy_tab_bg">#0D2137</color>
     <color name="blue_accent">#2563EB</color>
+    <color name="emerald_on">#047857</color>
     <color name="bg_surface">#F1F5F9</color>
     <color name="card_white">#FFFFFF</color>
     <color name="text_primary">#0F172A</color>
@@ -16,4 +17,7 @@
     <color name="badge_ppt">#EA580C</color>
     <color name="badge_img">#7C3AED</color>
     <color name="thumb_bg">#E2E8F0</color>
+    <color name="snippet_bg">#F8FAFC</color>
+    <color name="snippet_text">#334155</color>
+    <color name="highlight_yellow">#FEF08A</color>
 </resources>

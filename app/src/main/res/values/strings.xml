@@ -2,5 +2,6 @@
 <resources>
     <string name="app_name">문서 빠른검색</string>
     <string name="search_hint_doc">문서명, 초성(예: ㅂㄱㅅ), 폴더명 검색...</string>
+    <string name="search_hint_doc_body">파일명·초성·본문 단어 검색...</string>
     <string name="search_hint_img">이미지 파일명, 초성, 폴더명(예: KakaoTalk) 검색...</string>
 </resources>
