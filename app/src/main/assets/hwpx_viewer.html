@@ -628,7 +628,8 @@ function el(tag, cls) { const e = document.createElement(tag); if (cls) e.classN
 const SYM_MAP = {
   '\u{F02B1}': '\u2460', '\u{F02B2}': '\u2461', '\u{F02B3}': '\u2462', '\u{F02B4}': '\u2463', '\u{F02B5}': '\u2464',
   '\u{F02B6}': '\u2465', '\u{F02B7}': '\u2466', '\u{F02B8}': '\u2467', '\u{F02B9}': '\u2468',
-  '\u{F02A1}': '\u2776', '\u{F02A2}': '\u2777', '\u{F02A3}': '\u2778', '\u{F02A4}': '\u2779', '\u{F02A5}': '\u277A'
+  '\u{F02A1}': '\u2776', '\u{F02A2}': '\u2777', '\u{F02A3}': '\u2778', '\u{F02A4}': '\u2779', '\u{F02A5}': '\u277A',
+  '\u{F03DA}': '\u25A1'
 };
 
 // ---------- HEADER.XML PARSING ----------
@@ -777,6 +778,8 @@ function parseHeaderXml(hdrDoc) {
     const lsEl = firstChild(mgParent, 'lineSpacing') || findShallow(pp, 'lineSpacing', 4);
     const lsType = lsEl ? (lsEl.getAttribute('type') || 'PERCENT').toUpperCase() : 'PERCENT';
     const lsVal = lsEl ? numAttr(lsEl, 'value', 160) : 160;
+    const hdEl = firstChild(pp, 'heading');
+    const heading = hdEl ? { type: (hdEl.getAttribute('type') || 'NONE').toUpperCase(), idRef: hdEl.getAttribute('idRef') || '0', level: numAttr(hdEl, 'level', 0) } : { type: 'NONE', idRef: '0', level: 0 };
     const bEl = firstChild(pp, 'border');
     let border = null;
     if (bEl) {
@@ -786,7 +789,20 @@ function parseHeaderXml(hdrDoc) {
         offT: numAttr(bEl, 'offsetTop', 0), offB: numAttr(bEl, 'offsetBottom', 0)
       };
     }
-    paraMap[id] = { align, intent: m.intent, left: m.left, right: m.right, prev: m.prev, next: m.next, lsType, lsVal, border };
+    paraMap[id] = { align, intent: m.intent, left: m.left, right: m.right, prev: m.prev, next: m.next, lsType, lsVal, border, heading };
+  }
+
+  // 3b. numberings / bullets
+  const numMap = {}, bulletMap = {};
+  for (const numEl of directChildren(firstChild(refList, 'numberings'), 'numbering')) {
+    const heads = {};
+    for (const ph of directChildren(numEl, 'paraHead')) heads[ph.getAttribute('level') || '1'] = {
+      start: numAttr(ph, 'start', 1), numFormat: (ph.getAttribute('numFormat') || 'DIGIT').toUpperCase()
+    };
+    numMap[numEl.getAttribute('id')] = { id: numEl.getAttribute('id'), start: numAttr(numEl, 'start', 1), heads };
+  }
+  for (const buEl of directChildren(firstChild(refList, 'bullets'), 'bullet')) {
+    bulletMap[buEl.getAttribute('id')] = { char: buEl.getAttribute('char') || '-', useImage: buEl.getAttribute('useImage') === '1' };
   }
 
   // 4. borderFill
@@ -801,7 +817,7 @@ function parseHeaderXml(hdrDoc) {
     bfMap[id] = { sides, bg: fill ? fill.css : null };
   }
 
-  return { charMap, paraMap, bfMap, defaultChar: { pt: 10, color: '#000000', bg: null, bold: false, sup: false, ul: null, strike: null, ratio: 100, spacing: 0, relSz: 100, offset: 0, fontFamily: fontStack('', '') } };
+  return { charMap, paraMap, bfMap, numMap, bulletMap, defaultChar: { pt: 10, color: '#000000', bg: null, bold: false, sup: false, ul: null, strike: null, ratio: 100, spacing: 0, relSz: 100, offset: 0, fontFamily: fontStack('', '') } };
 }
 
 const DEFAULT_PARA = { align: 'LEFT', intent: 0, left: 0, right: 0, prev: 0, next: 0, lsType: 'PERCENT', lsVal: 160, border: null };
@@ -933,6 +949,8 @@ function fitAllLines() {
         lt.style.display = 'block';
         lt.style.width = avail.toFixed(2) + 'px';
         lt.style.whiteSpace = 'pre-wrap';
+        // 한국어는 공백(어절) 경계에서 줄바꿈하고, 한 어절이 줄 폭보다 길 때만 글자 단위로 꺾는다
+        lt.style.wordBreak = 'keep-all';
         lt.style.overflowWrap = 'anywhere';
         lt.querySelectorAll('span').forEach((s) => { if (!s.dataset.sp) s.style.whiteSpace = 'inherit'; });
         const newH = ln.getBoundingClientRect().height;
@@ -1137,6 +1155,96 @@ function computePageGeom(cfg, pageSeq) {
   };
 }
 
+// ---------- WRAP-AWARE CELL HEIGHT MEASUREMENT ----------
+// 셀 안 lineseg 한 줄이 줄 폭을 28% 넘게 초과하면 fitAllLines가 wrap-reflow(자연 줄바꿈)로 바꾼다.
+// 그 경우 줄바꿈된 높이를 표 행 높이 계산 전에 미리 재어(같은 CSS로 스테이징 렌더) 행이 내용에 맞게 늘어나도록 한다.
+let _wrapStage = null;
+function getWrapStage() {
+  if (!_wrapStage) {
+    _wrapStage = el('div', 'pg');
+    _wrapStage.style.cssText = 'position:absolute;left:-10000px;top:0;width:1px;height:1px;overflow:visible;visibility:hidden;pointer-events:none;';
+    document.body.appendChild(_wrapStage);
+  }
+  return _wrapStage;
+}
+const _wrapHCache = new WeakMap();
+function quickEstimateLinePx(chars, from, to) {
+  let est = 0;
+  for (let i = from; i < to; i++) {
+    const c = chars[i];
+    if (!c || c.ch === '\\n' || c.ch === '\\u200B') continue;
+    const cs = c.cs || {};
+    const fs = (cs.pt || 10) * PT2PX * ((cs.relSz || 100) / 100);
+    const wide = c.ch.charCodeAt(0) >= 0x2E80;
+    est += fs * (wide ? 1.0 : 0.58);
+    if (cs.spacing > 0) est += (cs.spacing / 100) * fs;
+  }
+  return est;
+}
+function measureParaWrappedHeightHu(sp, styles, innerWpx) {
+  if (!(innerWpx > 4)) return 0;
+  const cached = _wrapHCache.get(sp);
+  if (cached && Math.abs(cached.w - innerWpx) < 0.5) return cached.h;
+  const pp = styles.paraMap[sp.getAttribute('paraPrIDRef')] || DEFAULT_PARA;
+  const segs = getLines(sp);
+  let out = 0;
+  if (segs.length) {
+    const info = collectParagraph(sp, styles, []);
+    if (info.chars.length) {
+      for (let si = 0; si < segs.length; si++) {
+        const seg = segs[si];
+        const vp = numAttr(seg, 'vertpos', 0);
+        const vs = numAttr(seg, 'vertsize', 0);
+        const hs = numAttr(seg, 'horzsize', 0);
+        const extra = indentExtraPx(pp, si);
+        const avail = Math.max(0, hu(hs) - extra);
+        if (!(avail > 4)) continue;
+        const from = numAttr(seg, 'textpos', 0);
+        const to = (si + 1 < segs.length) ? numAttr(segs[si + 1], 'textpos', info.chars.length) : info.chars.length;
+        if (!(to > from)) continue;
+        // 빠른 제외: 글자폭 어림값이 줄 폭보다 충분히 작으면 줄바꿈 없음(fitAllLines 기준 1.28배)
+        if (quickEstimateLinePx(info.chars, from, to) < avail * 0.9) continue;
+        const lnEl = buildLineEl(info.chars, from, to, pp, (si === segs.length - 1), styles);
+        if (!lnEl) continue;
+        const lt = lnEl.firstElementChild;
+        if (!lt || lnEl.querySelector('[data-sp]')) continue;
+        const stage = getWrapStage();
+        const box = document.createElement('div');
+        box.style.cssText = 'position:absolute;left:0;top:0;width:' + avail.toFixed(2) + 'px;';
+        box.appendChild(lnEl);
+        stage.appendChild(box);
+        const natural = lt.scrollWidth;
+        box.removeChild(lnEl);
+        if (!(natural > avail * 1.28)) continue;
+        // fitAllLines의 wrap-reflow와 같은 스타일로 줄바꿈 후 높이를 잰다
+        const spRaw = Math.max(0, numAttr(seg, 'spacing', 0));
+        const pitchPx = hu(vs + spRaw);
+        lnEl.style.position = 'static';
+        lnEl.style.left = '0'; lnEl.style.top = '0';
+        lnEl.style.whiteSpace = 'normal';
+        lnEl.style.height = 'auto';
+        lnEl.style.lineHeight = pitchPx.toFixed(2) + 'px';
+        lnEl.style.width = avail.toFixed(2) + 'px';
+        lt.style.display = 'block';
+        lt.style.width = avail.toFixed(2) + 'px';
+        lt.style.whiteSpace = 'pre-wrap';
+        lt.style.wordBreak = 'keep-all';
+        lt.style.overflowWrap = 'anywhere';
+        lt.style.lineHeight = pitchPx.toFixed(2) + 'px';
+        lt.querySelectorAll('span').forEach((s) => { if (!s.dataset.sp) s.style.whiteSpace = 'inherit'; });
+        box.appendChild(lnEl);
+        const hPx = lnEl.getBoundingClientRect().height;
+        box.removeChild(lnEl);
+        stage.removeChild(box);
+        const wrappedEndHu = vp + hPx / K;
+        if (wrappedEndHu > out) out = wrappedEndHu;
+      }
+    }
+  }
+  _wrapHCache.set(sp, { w: innerWpx, h: out });
+  return out;
+}
+
 // ---------- TABLE RENDERING ----------
 function buildTableBlock(tblEl, styles, ctx, rowSel) {
   const szEl = firstChild(tblEl, 'sz');
@@ -1181,6 +1289,7 @@ function buildTableBlock(tblEl, styles, ctx, rowSel) {
       // 선언 높이 합이 표 높이(sz.height)와 크게 다를 때 내용 높이 기준으로 행 높이를 보정한다.
       let cellContentHu = 0;
       if (subList) {
+        const innerWpx = w > 0 ? Math.max(0, hu(w) - hu(pad.l) - hu(pad.r)) : 0;
         for (const sp of directChildren(subList, 'p')) {
           const lsa = firstChild(sp, 'linesegarray');
           if (!lsa) continue;
@@ -1189,6 +1298,11 @@ function buildTableBlock(tblEl, styles, ctx, rowSel) {
               const end = numAttr(sg, 'vertpos', 0) + numAttr(sg, 'vertsize', 0);
               if (end > cellContentHu) cellContentHu = end;
             }
+          }
+          // 1줄 lineseg가 셀 폭을 크게 넘어 줄바꿈될 때는 줄바꿈된 높이까지 셀 내용 높이로 잡는다
+          if (innerWpx > 4) {
+            const wrappedEnd = measureParaWrappedHeightHu(sp, styles, innerWpx);
+            if (wrappedEnd > cellContentHu) cellContentHu = wrappedEnd;
           }
         }
       }
@@ -1246,11 +1360,30 @@ function buildTableBlock(tblEl, styles, ctx, rowSel) {
     const csum = cRowH.reduce((a, b) => a + b, 0);
     if (!(rowSel && rowSel.length) && szH > 0 && csum > 0 && Math.abs(csum - szH) / szH < 0.10) {
       for (let i = 0; i < rowH.length; i++) rowH[i] = cRowH[i];
-      const k = szH / csum;
-      for (let i = 0; i < rowH.length; i++) rowH[i] *= k;
+      if (csum < szH) {
+        const k = szH / csum;
+        for (let i = 0; i < rowH.length; i++) rowH[i] *= k;
+      }
     } else if (rsum === 0) {
       if (csum > 0) { for (let i = 0; i < rowH.length; i++) rowH[i] = cRowH[i]; }
       else { for (let i = 0; i < rowH.length; i++) rowH[i] = 1000; }
+    }
+  }
+
+  // 한글은 셀 내용이 선언된 행 높이보다 크면 행을 자동으로 늘린다(내용 잘림·아래 행 침범 방지).
+  // 선언 높이(또는 표 높이 비례 축소)가 셀 내용(셀 여백 포함)에 못 미치는 행은 내용 높이만큼 보정한다.
+  // 0.7px 미만(≈50hu)의 미세 초과는 실제로 글자가 행 경계를 넘지 않으므로 건드리지 않는다
+  // (절대 좌표 문서에서 표가 조금씩 커져 뒤 문단·표와 겹치는 것을 막기 위함).
+  const GROW_EPS_HU = 50;
+  for (const c of cells) {
+    const needH = c.reqH || c.h || 0;
+    if (!(needH > 0)) continue;
+    const rsN = Math.max(1, c.rs);
+    let spanSum = 0;
+    for (let k = 0; k < rsN; k++) spanSum += rowH[c.row + k] || 0;
+    if (spanSum + GROW_EPS_HU < needH) {
+      const last = Math.min(rowH.length - 1, c.row + rsN - 1);
+      rowH[last] += (needH - spanSum);
     }
   }
 
@@ -1414,9 +1547,16 @@ function buildPicBlock(picEl, styles, ctx) {
 // ---------- SHAPE (container / rect / ellipse / line) ----------
 function buildShapeBlock(shapeEl, styles, ctx) {
   const ln = shapeEl.localName;
-  const cur = firstChild(shapeEl, 'curSz') || firstChild(shapeEl, 'sz') || firstChild(shapeEl, 'orgSz');
-  const wHu = cur ? numAttr(cur, 'width', 0) : 0;
-  const hHu = cur ? numAttr(cur, 'height', 0) : 0;
+  const cur = firstChild(shapeEl, 'curSz');
+  let wHu = cur ? numAttr(cur, 'width', 0) : 0;
+  let hHu = cur ? numAttr(cur, 'height', 0) : 0;
+  if (!(wHu > 0 && hHu > 0)) {
+    const szE = firstChild(shapeEl, 'sz') || firstChild(shapeEl, 'orgSz');
+    if (szE) {
+      if (!(wHu > 0)) wHu = numAttr(szE, 'width', 0);
+      if (!(hHu > 0)) hHu = numAttr(szE, 'height', 0);
+    }
+  }
   const wPx = hu(wHu), hPx = hu(hHu);
   const pos = firstChild(shapeEl, 'pos');
   const outM = firstChild(shapeEl, 'outMargin');
@@ -1497,20 +1637,28 @@ function buildShapeBlock(shapeEl, styles, ctx) {
     }
   }
   if (ln === 'ellipse') wrap.style.borderRadius = '50%';
-  // fill / brush (winBrush or gradation directly under shape)
+  // fill / brush: usually wrapped in <fillBrush> (hc:fillBrush/hc:winBrush), keep direct-child fallback
   let fillCss = null;
+  const brushParents = [];
   for (let ch = shapeEl.firstChild; ch; ch = ch.nextSibling) {
-    if (ch.nodeType !== 1) continue;
-    if (ch.localName === 'winBrush') {
-      const fc = ch.getAttribute('faceColor');
-      if (fc && fc.toLowerCase() !== 'none') fillCss = fc;
-    } else if (ch.localName === 'gradation') {
-      const colors = [];
-      for (let c = ch.firstChild; c; c = c.nextSibling) if (c.nodeType === 1 && c.localName === 'color') colors.push(c.getAttribute('value') || '#fff');
-      if (colors.length >= 2) fillCss = (ch.getAttribute('type') || '').toUpperCase() === 'RADIAL'
-        ? `radial-gradient(circle at ${numAttr(ch, 'centerX', 50)}% ${numAttr(ch, 'centerY', 50)}%, ${colors.join(', ')})`
-        : `linear-gradient(${numAttr(ch, 'angle', 0)}deg, ${colors.join(', ')})`;
+    if (ch.nodeType === 1 && ch.localName === 'fillBrush') brushParents.push(ch);
+  }
+  brushParents.push(shapeEl);
+  for (const bp of brushParents) {
+    for (let ch = bp.firstChild; ch && !fillCss; ch = ch.nextSibling) {
+      if (ch.nodeType !== 1) continue;
+      if (ch.localName === 'winBrush') {
+        const fc = ch.getAttribute('faceColor');
+        if (fc && fc.toLowerCase() !== 'none') fillCss = fc;
+      } else if (ch.localName === 'gradation') {
+        const colors = [];
+        for (let c = ch.firstChild; c; c = c.nextSibling) if (c.nodeType === 1 && c.localName === 'color') colors.push(c.getAttribute('value') || '#fff');
+        if (colors.length >= 2) fillCss = (ch.getAttribute('type') || '').toUpperCase() === 'RADIAL'
+          ? `radial-gradient(circle at ${numAttr(ch, 'centerX', 50)}% ${numAttr(ch, 'centerY', 50)}%, ${colors.join(', ')})`
+          : `linear-gradient(${numAttr(ch, 'angle', 0)}deg, ${colors.join(', ')})`;
+      }
     }
+    if (fillCss) break;
   }
   if (fillCss) wrap.style.background = fillCss;
 
@@ -1600,13 +1748,13 @@ function placeBlocks(blocks, paraPr, segGeo, target, baseLeft, baseTop, styles, 
     } else {
       // 부동 개체(treatAsChar=0): 기준 영역(쪽/단/문단)에 대한 상대 위치와 정렬
       let refLeft, refW;
-      if (hRel === 'PAGE') { refLeft = 0; refW = (ctx.pageW || ctx.textW || 0); }
+      if (hRel === 'PAGE' || hRel === 'PAPER') { refLeft = 0; refW = (ctx.pageW || ctx.textW || 0); }
       else if (hRel === 'COLUMN') { refLeft = baseLeft; refW = (ctx.textW || 0); }
       else { refLeft = segGeo.left; refW = (segGeo.width > 0 ? segGeo.width : (ctx.textW || 0)); }
       if (hAlign === 'CENTER') x = refLeft + refW / 2 + hOff - blk.wPx / 2 + blk.outL;
       else if (hAlign === 'RIGHT') x = refLeft + refW + hOff - blk.wPx - blk.outR + blk.outL;
       else x = refLeft + hOff + blk.outL;
-      if (vRel === 'PAGE' && ctx.pageH) {
+      if ((vRel === 'PAGE' || vRel === 'PAPER') && ctx.pageH) {
         if (vAlign === 'CENTER') y = (ctx.pageH / 2) + vOff - blk.hPx / 2 + blk.outT;
         else if (vAlign === 'BOTTOM') y = ctx.pageH + vOff - blk.hPx - blk.outB + blk.outT;
         else y = vOff + blk.outT;
@@ -1751,6 +1899,13 @@ function renderRelativeSection(st, secState, topPs) {
     const pEl = topPs[pi];
     const pp = styles.paraMap[pEl.getAttribute('paraPrIDRef')] || DEFAULT_PARA;
     const info = collectParagraph(pEl, styles, []);
+    const preText = headingPrefix(pp, styles, st);
+    let nPre = 0;
+    if (preText && info.chars.length) {
+      const cs0 = info.chars[0].cs;
+      for (let k = preText.length - 1; k >= 0; k--) info.chars.unshift({ ch: preText[k], cs: cs0 });
+      nPre = preText.length;
+    }
     const segs = getLines(pEl);
     const hasPB = (pEl.getAttribute('pageBreak') === '1' || pEl.getAttribute('columnBreak') === '1');
     let broke = false;
@@ -1890,8 +2045,8 @@ function renderRelativeSection(st, secState, topPs) {
       const lineLeft = geo.bodyX + hp + extra;
       const lineTop = geo.bodyY + hu(pageBaseHu + vp);
       const lineW = Math.max(0, hs - extra);
-      const from = numAttr(seg, 'textpos', 0);
-      const to = (si + 1 < segs.length) ? numAttr(segs[si + 1], 'textpos', info.chars.length) : info.chars.length;
+      const from = numAttr(seg, 'textpos', 0) + (si === 0 ? 0 : nPre);
+      const to = (si + 1 < segs.length) ? numAttr(segs[si + 1], 'textpos', info.chars.length) + nPre : info.chars.length;
       if (info.chars.length && to > from) {
         const lnEl = buildLineEl(info.chars, from, to, pp, (si === segs.length - 1), styles);
         if (lnEl) {
@@ -2076,6 +2231,30 @@ function addHeaderFooter(st) {
   }
 }
 
+function headingPrefix(pp, styles, st) {
+  const h = pp && pp.heading;
+  if (!h || h.type === 'NONE') return '';
+  if (h.type === 'BULLET') {
+    const b = styles.bulletMap && styles.bulletMap[h.idRef];
+    return b && b.char ? b.char + ' ' : '';
+  }
+  if (h.type === 'NUMBER') {
+    const num = styles.numMap && styles.numMap[h.idRef];
+    if (!num) return '';
+    const lv = String((h.level || 0) + 1);
+    const head = num.heads[lv] || num.heads['1'];
+    if (!head) return '';
+    st.numCounters = st.numCounters || {};
+    const key = String(h.idRef) + ':' + lv;
+    if (st.numCounters[key] == null) st.numCounters[key] = (head.start || 1);
+    const n = st.numCounters[key]++;
+    let txt = String(n);
+    if (head.numFormat === 'HANGUL_SYLLABLE') txt = String.fromCharCode(0xAC00 + n - 1);
+    return txt + '. ';
+  }
+  return '';
+}
+
 // ---------- ABSOLUTE SECTION RENDERING (한글이 계산한 페이지 누적 vertpos 사용) ----------
 function renderAbsoluteSection(st, secState, topPs) {
   const styles = st.styles, images = st.images;
@@ -2083,6 +2262,13 @@ function renderAbsoluteSection(st, secState, topPs) {
     const pEl = topPs[pi];
     const pp = styles.paraMap[pEl.getAttribute('paraPrIDRef')] || DEFAULT_PARA;
     const info = collectParagraph(pEl, styles, []);
+    const preText = headingPrefix(pp, styles, st);
+    let nPre = 0;
+    if (preText && info.chars.length) {
+      const cs0 = info.chars[0].cs;
+      for (let k = preText.length - 1; k >= 0; k--) info.chars.unshift({ ch: preText[k], cs: cs0 });
+      nPre = preText.length;
+    }
     const segs = getLines(pEl);
     const hasPB = (pEl.getAttribute('pageBreak') === '1' || pEl.getAttribute('columnBreak') === '1');
     const firstVp = segs.length ? numAttr(segs[0], 'vertpos', 0) : null;
@@ -2128,8 +2314,8 @@ function renderAbsoluteSection(st, secState, topPs) {
       const lineTop = geo.bodyY + vp;
       const lineW = Math.max(0, hs - extra);
 
-      const from = numAttr(seg, 'textpos', 0);
-      const to = (si + 1 < segs.length) ? numAttr(segs[si + 1], 'textpos', info.chars.length) : info.chars.length;
+      const from = numAttr(seg, 'textpos', 0) + (si === 0 ? 0 : nPre);
+      const to = (si + 1 < segs.length) ? numAttr(segs[si + 1], 'textpos', info.chars.length) + nPre : info.chars.length;
       if (info.chars.length && to > from) {
         const lnEl = buildLineEl(info.chars, from, to, pp, (si === segs.length - 1), styles);
         if (lnEl) {
