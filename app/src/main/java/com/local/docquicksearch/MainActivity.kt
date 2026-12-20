@@ -362,8 +362,16 @@ class MainActivity : AppCompatActivity() {
             Toast.makeText(this, "파일을 찾을 수 없습니다. 새로고침해 주세요.", Toast.LENGTH_SHORT).show()
             return
         }
+        // .hwpx 파일은 기본 터치 시 앱 내장 100% 오프라인 HWPX 뷰어로 즉시 열기
+        if (!forceChooser && item.ext == "hwpx") {
+            val viewerIntent = Intent(this, HwpxViewerActivity::class.java).apply {
+                putExtra(HwpxViewerActivity.EXTRA_FILE_PATH, item.file.absolutePath)
+            }
+            startActivity(viewerIntent)
+            return
+        }
         val uri = FileProvider.getUriForFile(this, "${packageName}.fileprovider", item.file)
-        val mime = DocumentScanner.getMimeType(item.ext)
+        val mime = if (forceChooser) "*/*" else DocumentScanner.getMimeType(item.ext)
         val intent = Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(uri, mime)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)

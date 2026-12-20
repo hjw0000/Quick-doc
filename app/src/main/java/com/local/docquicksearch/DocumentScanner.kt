@@ -103,7 +103,7 @@ object DocumentScanner {
         return when (ext.lowercase(Locale.ROOT)) {
             "pdf" -> "application/pdf"
             "hwp" -> "application/x-hwp"
-            "hwpx" -> "application/hwp+zip"
+            "hwpx" -> "application/vnd.hancom.hwpx"
             "doc" -> "application/msword"
             "docx" -> "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
             "rtf" -> "application/rtf"

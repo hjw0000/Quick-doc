@@ -28,6 +28,12 @@
             </intent-filter>
         </activity>
 
+        <!-- 앱 내부 전용 HWPX v5 오프라인 뷰어 (카톡·외부 연결 프로그램 미등록) -->
+        <activity
+            android:name=".HwpxViewerActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

@@ -1,0 +1,2254 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=3.0, user-scalable=yes" />
+<meta name="theme-color" content="#102a43" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<meta name="apple-mobile-web-app-title" content="HWPX 뷰어" />
+<link rel="manifest" href="./manifest.json" />
+<link rel="apple-touch-icon" href="./icon-192.png" />
+<title>HWPX 모바일 뷰어</title>
+<style>
+  /* Android 내장 뷰어 전용: PWA 상단바·랜딩 숨김 (네이티브 상단바 사용) */
+  .topbar, #landing { display: none !important; }
+  .subbar { top: 0 !important; }
+</style>
+<script>
+// 100% 오프라인 Android 네이티브 ZIP 브릿지 (외부 CDN JSZip 대체)
+window.JSZip = {
+  loadAsync: async function() {
+    if (!window.AndroidHwpx) throw new Error('AndroidHwpx 브릿지 없음');
+    const names = JSON.parse(window.AndroidHwpx.getEntryNamesJson() || '[]');
+    const files = {};
+    for (const name of names) {
+      files[name] = {
+        dir: false,
+        async: async function(type) {
+          if (type === 'string') {
+            return window.AndroidHwpx.getEntryText(name) || '';
+          } else if (type === 'uint8array') {
+            const b64 = window.AndroidHwpx.getEntryBase64(name) || '';
+            const bin = atob(b64);
+            const len = bin.length;
+            const u8 = new Uint8Array(len);
+            for (let i = 0; i < len; i++) u8[i] = bin.charCodeAt(i);
+            return u8;
+          } else if (type === 'base64') {
+            return window.AndroidHwpx.getEntryBase64(name) || '';
+          }
+          return '';
+        }
+      };
+    }
+    return {
+      files: files,
+      file: function(path) {
+        if (files[path]) return files[path];
+        const lower = path.toLowerCase();
+        for (const k of Object.keys(files)) {
+          if (k.toLowerCase() === lower) return files[k];
+        }
+        return null;
+      }
+    };
+  }
+};
+window.addEventListener('DOMContentLoaded', function() {
+  if (window.AndroidHwpx && typeof openHwpxFile === 'function') {
+    const fname = window.AndroidHwpx.getFileName() || '문서.hwpx';
+    openHwpxFile({
+      name: fname,
+      arrayBuffer: async function() { return new ArrayBuffer(0); }
+    });
+  }
+});
+</script>
+<style>
+  :root {
+    --navy: #102a43;
+    --primary: #2563eb;
+    --green: #1a6b48;
+    --bg: #cbd5e1;
+    --text: #0f172a;
+    --muted: #64748b;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
+    min-height: 100%;
+  }
+
+  /* Top App Bar */
+  .topbar {
+    position: sticky; top: 0; z-index: 100;
+    background: var(--navy); color: #fff;
+    padding: 10px 12px; padding-top: max(10px, env(safe-area-inset-top));
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    box-shadow: 0 2px 8px rgba(0,0,0,0.2);
+  }
+  .brand { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .brand-title { font-size: 15px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+  .btn {
+    border: none; border-radius: 8px; padding: 7px 11px; font-size: 13px;
+    font-weight: 600; cursor: pointer; font-family: inherit;
+    display: inline-flex; align-items: center; gap: 4px; white-space: nowrap;
+  }
+  .btn-primary { background: var(--primary); color: #fff; }
+  .btn-green { background: var(--green); color: #fff; }
+  .btn-ghost { background: rgba(255,255,255,0.14); color: #fff; }
+  .btn:active { opacity: 0.82; }
+
+  /* Sub Toolbar */
+  .subbar {
+    position: sticky; top: 52px; z-index: 90;
+    background: #f8fafc; border-bottom: 1px solid #cbd5e1;
+    padding: 7px 12px; display: none; align-items: center;
+    justify-content: space-between; gap: 8px; flex-wrap: wrap; font-size: 12px;
+  }
+  .subbar.show { display: flex; }
+  .doc-info { font-weight: 700; color: #1e293b; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 55vw; }
+  .zoom-group { display: flex; align-items: center; gap: 4px; }
+  .zbtn { background: #fff; border: 1px solid #cbd5e1; border-radius: 6px; padding: 4px 9px; font-size: 12px; font-weight: 600; color: #1e293b; cursor: pointer; }
+  .zbtn.active { background: var(--navy); color: #fff; border-color: var(--navy); }
+
+  /* Landing */
+  .landing { max-width: 480px; margin: 28px auto; padding: 0 16px; }
+  .drop-card {
+    background: #fff; border-radius: 16px; padding: 28px 20px; text-align: center;
+    box-shadow: 0 6px 20px rgba(15, 23, 42, 0.1); border: 2px dashed #94a3b8;
+    cursor: pointer; transition: 0.15s;
+  }
+  .drop-card.dragover { border-color: var(--primary); background: #eff6ff; }
+  .drop-icon {
+    width: 60px; height: 60px; margin: 0 auto 14px; border-radius: 16px;
+    background: #eff6ff; color: var(--primary);
+    display: flex; align-items: center; justify-content: center; font-size: 28px; font-weight: 800;
+  }
+  .drop-title { font-size: 18px; font-weight: 800; margin: 0 0 8px 0; }
+  .drop-sub { font-size: 13px; color: var(--muted); line-height: 1.5; margin: 0 0 18px 0; }
+  .big-open-btn { width: 100%; padding: 13px 16px; font-size: 15px; border-radius: 10px; justify-content: center; }
+  .security-pill {
+    display: inline-block; margin-top: 14px; font-size: 11.5px; color: #065f46;
+    background: #ecfdf5; border: 1px solid #a7f3d0; padding: 5px 10px; border-radius: 999px; font-weight: 600;
+  }
+  .install-tip {
+    margin-top: 14px; background: #fff; border-radius: 12px; padding: 14px 16px;
+    font-size: 12.5px; color: #334155; line-height: 1.55; box-shadow: 0 2px 8px rgba(15,23,42,0.06);
+  }
+  .install-tip b { color: var(--navy); }
+
+  /* Viewer Canvas */
+  .viewer-wrap {
+    padding: 14px 8px 40px 8px; display: none; flex-direction: column;
+    align-items: center; gap: 16px; overflow-x: auto;
+  }
+  .viewer-wrap.show { display: flex; }
+
+  .page-shell {
+    position: relative; overflow: hidden; flex: 0 0 auto;
+    box-shadow: 0 4px 18px rgba(15, 23, 42, 0.22);
+    background: #fff; border-radius: 2px;
+  }
+  .pg {
+    position: relative; background: #fff; overflow: hidden;
+    transform-origin: top left;
+    color: #000;
+    font-family: "Noto Sans KR", "Noto Sans CJK KR", "Malgun Gothic", "Apple SD Gothic Neo", sans-serif;
+    line-height: 1.4;
+    -webkit-font-smoothing: antialiased;
+  }
+  .pg .ln {
+    position: absolute; white-space: pre; overflow: visible;
+    margin: 0; padding: 0; text-rendering: geometricPrecision;
+  }
+  .pg .ln > .lt { display: inline-block; white-space: pre; }
+  .pg .ln > .lt > span { white-space: pre; }
+  .tbl-wrap { position: absolute; }
+  table.hwpx-tbl { border-collapse: collapse; table-layout: fixed; border-spacing: 0; }
+  table.hwpx-tbl td { position: relative; padding: 0; vertical-align: top; box-sizing: border-box; overflow: visible; }
+  .cell-in { position: absolute; overflow: visible; }
+  .pic-box { position: absolute; overflow: hidden; }
+  .pic-box img { display: block; border: 0; }
+  .shape-box { position: absolute; box-sizing: border-box; }
+  .page-num-badge {
+    position: absolute; bottom: 4px; right: 6px; font-size: 10px;
+    color: #64748b; background: rgba(255,255,255,0.78);
+    padding: 1px 5px; border-radius: 4px; pointer-events: none;
+  }
+
+  /* Recent files & multi-file pick list (수정한 날짜 최신순) */
+  .recent-card {
+    margin-top: 14px; background: #fff; border-radius: 12px; padding: 14px 16px;
+    box-shadow: 0 2px 8px rgba(15,23,42,0.06);
+  }
+  .recent-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+  .recent-head b { font-size: 13.5px; color: var(--navy); }
+  .recent-sub { font-size: 11px; color: var(--muted); }
+  .file-list { display: flex; flex-direction: column; gap: 6px; }
+  .file-item {
+    display: flex; align-items: center; gap: 8px; border: 1px solid #e2e8f0;
+    border-radius: 9px; padding: 8px 10px; background: #f8fafc; cursor: pointer;
+  }
+  .file-item:active { background: #eff6ff; }
+  .file-item .fi-main { flex: 1; min-width: 0; }
+  .file-item .fi-name { font-size: 13px; font-weight: 700; color: #0f172a; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .file-item .fi-meta { font-size: 11px; color: #64748b; margin-top: 2px; }
+  .file-item .fi-ext { font-size: 10.5px; font-weight: 800; color: #fff; background: var(--navy); border-radius: 5px; padding: 2px 5px; }
+  .file-item .fi-ext.hwp { background: #b45309; }
+  .file-item .fi-del { border: none; background: transparent; color: #94a3b8; font-size: 15px; cursor: pointer; padding: 2px 4px; }
+  .pick-overlay {
+    position: fixed; inset: 0; background: rgba(15,23,42,0.55); z-index: 150;
+    display: none; align-items: center; justify-content: center; padding: 16px;
+  }
+  .pick-card { width: 100%; max-width: 520px; max-height: 80vh; overflow: auto; background: #fff; border-radius: 14px; padding: 16px; box-shadow: 0 12px 32px rgba(0,0,0,0.3); }
+  .pick-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px; }
+  .pick-close { border: none; background: #f1f5f9; border-radius: 8px; padding: 6px 10px; font-size: 12px; font-weight: 700; cursor: pointer; }
+  .pick-sub { font-size: 11.5px; color: #64748b; margin-bottom: 10px; }
+
+  .toast {
+    position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%);
+    background: #1e293b; color: #fff; padding: 10px 16px; border-radius: 10px;
+    font-size: 13px; font-weight: 600; z-index: 200; display: none;
+    max-width: 90vw; text-align: center; box-shadow: 0 6px 18px rgba(0,0,0,0.28);
+  }
+  .toast.show { display: block; }
+
+  @media print {
+    html, body { background: #fff !important; }
+    .topbar, .subbar, .landing, .page-num-badge, .toast { display: none !important; }
+    .viewer-wrap { padding: 0 !important; gap: 0 !important; display: block !important; overflow: visible !important; }
+    .page-shell {
+      width: auto !important; height: auto !important; box-shadow: none !important;
+      page-break-after: always; break-after: page;
+    }
+    .page-shell:last-child { page-break-after: auto; break-after: auto; }
+    .pg { transform: none !important; }
+  }
+</style>
+</head>
+<body>
+
+<div class="topbar">
+  <div class="brand"><span class="brand-title">HWPX 모바일 뷰어</span></div>
+  <div class="actions">
+    <button class="btn btn-ghost" id="btnInstall" style="display:none;" onclick="installPwa()">앱 설치</button>
+    <button class="btn btn-primary" onclick="document.getElementById('fileInput').click()">파일 열기</button>
+    <button class="btn btn-green" id="btnPrint" style="display:none;" onclick="window.print()">인쇄</button>
+  </div>
+</div>
+
+<div class="subbar" id="subbar">
+  <div class="doc-info" id="docInfo">문서 없음</div>
+  <div class="zoom-group">
+    <button class="zbtn active" id="zFit" onclick="setZoomMode('fit')">화면맞춤</button>
+    <button class="zbtn" id="z100" onclick="setZoomMode('100')">100%</button>
+    <button class="zbtn" onclick="stepZoom(-0.15)">−</button>
+    <button class="zbtn" onclick="stepZoom(0.15)">+</button>
+  </div>
+</div>
+
+<!-- 파일 선택 창에는 .hwpx / .hwp 파일만 조회되도록 필터링 (여러 파일 선택 지원) -->
+<input type="file" id="fileInput" accept=".hwpx,.hwp" multiple style="display:none" />
+
+<div class="landing" id="landing">
+  <div class="drop-card" id="dropCard" onclick="document.getElementById('fileInput').click()">
+    <div class="drop-icon">H</div>
+    <h2 class="drop-title">HWPX 문서 바로 보기</h2>
+    <p class="drop-sub">
+      스마트폰에 저장된 <b>.hwpx</b> 파일을 선택하면<br/>
+      한글 문서의 쪽 배치 그대로 즉시 확인할 수 있습니다.
+    </p>
+    <button class="btn btn-primary big-open-btn" type="button">HWPX 파일 선택하기</button>
+    <div class="security-pill">🔒 100% 기기 내 처리 · 외부 서버 전송 없음</div>
+  </div>
+
+  <div class="install-tip">
+    <b>📱 앱 설치 및 공유 열기 안내</b><br/>
+    • <b>앱 설치:</b> 크롬 <b>⋮ → 홈 화면에 추가 → 설치</b> (아이폰 Safari: <b>공유 → 홈 화면에 추가</b>)<br/>
+    • <b>바로 열기:</b> 카카오톡·내 파일에서 HWPX 선택 → <b>공유 → HWPX 뷰어</b><br/>
+    <span style="color:#64748b; font-size:11.5px;">※ 파일 선택 창에는 <b>.hwpx · .hwp</b> 파일만 표시됩니다. OS 기본 파일 탐색기 창 자체의 정렬 순서는 웹 페이지가 바꿀 수 없으며, 파일을 고른 뒤의 목록과 최근 연 파일은 <b>수정한 날짜 최신순</b>으로 정렬해 보여줍니다.</span>
+  </div>
+
+  <div class="recent-card" id="recentCard" style="display:none">
+    <div class="recent-head">
+      <b>최근 연 파일</b>
+      <span class="recent-sub">수정한 날짜 최신순</span>
+    </div>
+    <div id="recentList" class="file-list"></div>
+  </div>
+</div>
+
+<div class="pick-overlay" id="pickOverlay">
+  <div class="pick-card">
+    <div class="pick-head">
+      <b>파일 선택</b>
+      <button class="pick-close" id="pickClose" type="button">닫기</button>
+    </div>
+    <div id="pickList" class="file-list"></div>
+  </div>
+</div>
+
+<div class="viewer-wrap" id="viewerWrap"></div>
+<div class="toast" id="toast"></div>
+
+<script>
+// Service Worker Registration
+// ServiceWorker disabled in Android offline WebView
+
+// Check if opened via Android Share Target
+window.addEventListener('load', async () => {
+  const params = new URLSearchParams(window.location.search);
+  if (params.get('openShared') === '1' && 'caches' in window) {
+    try {
+      const cache = await caches.open('hwpx-shared-temp');
+      const resp = await cache.match('/shared-file');
+      if (resp) {
+        const fname = decodeURIComponent(resp.headers.get('X-File-Name') || 'shared.hwpx');
+        const blob = await resp.blob();
+        const file = new File([blob], fname, { type: blob.type });
+        await cache.delete('/shared-file');
+        openHwpxFile(file);
+      }
+    } catch (_) {}
+  }
+});
+
+// PWA Install Prompt
+let deferredPrompt = null;
+window.addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  deferredPrompt = e;
+  document.getElementById('btnInstall').style.display = 'inline-flex';
+});
+async function installPwa() {
+  if (!deferredPrompt) return;
+  deferredPrompt.prompt();
+  await deferredPrompt.userChoice;
+  deferredPrompt = null;
+  document.getElementById('btnInstall').style.display = 'none';
+}
+
+// Toast
+let toastTimer = null;
+function showToast(msg, duration = 2800) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('show'), duration);
+}
+
+// Memory-safe ObjectURL management
+let activeObjectUrls = [];
+function revokeAllObjectUrls() {
+  for (const url of activeObjectUrls) {
+    try { URL.revokeObjectURL(url); } catch (_) {}
+  }
+  activeObjectUrls = [];
+}
+
+// Constants & Zoom
+let zoomMode = 'fit';
+let currentScale = 1.0;
+const K = 96 / 7200;          // 1 HWPUNIT = 1/7200 inch -> CSS px
+const PT2PX = 96 / 72;        // 1pt = 1.333px
+
+function applyScale() {
+  const shells = document.querySelectorAll('.page-shell');
+  if (!shells.length) return;
+  const availW = Math.max(280, window.innerWidth - 20);
+  shells.forEach((shell) => {
+    const page = shell.querySelector('.pg');
+    if (!page) return;
+    const pageW = parseFloat(page.dataset.w || '794');
+    const pageH = parseFloat(page.dataset.h || '1123');
+    const scale = (zoomMode === 'fit') ? Math.min(1.0, availW / pageW) : currentScale;
+    if (zoomMode === 'fit') currentScale = scale;
+    page.style.transform = `scale(${scale})`;
+    shell.style.width = Math.round(pageW * scale) + 'px';
+    shell.style.height = Math.round(pageH * scale) + 'px';
+  });
+}
+
+function setZoomMode(mode) {
+  document.getElementById('zFit').classList.toggle('active', mode === 'fit');
+  document.getElementById('z100').classList.toggle('active', mode === '100');
+  if (mode === 'fit') {
+    zoomMode = 'fit';
+  } else {
+    zoomMode = 'custom';
+    currentScale = 1.0;
+  }
+  applyScale();
+}
+
+function stepZoom(delta) {
+  zoomMode = 'custom';
+  document.getElementById('zFit').classList.remove('active');
+  document.getElementById('z100').classList.remove('active');
+  currentScale = Math.max(0.35, Math.min(2.2, +(currentScale + delta).toFixed(2)));
+  applyScale();
+  showToast(`확대 비율: ${Math.round(currentScale * 100)}%`, 1200);
+}
+
+window.addEventListener('resize', () => {
+  if (zoomMode === 'fit') applyScale();
+});
+
+// ---------- FILE FILTER (.hwpx / .hwp) & RECENT-FILE LIST (수정한 날짜 최신순) ----------
+const ALLOWED_EXT_RE = /\.(hwpx|hwp)$/i;
+function isAllowedFile(name) { return ALLOWED_EXT_RE.test(String(name || '')); }
+function extOf(name) { const m = /\.([^.]+)$/.exec(String(name || '')); return m ? m[1].toLowerCase() : ''; }
+function fmtDateTime(ms) {
+  if (!ms) return '수정일시 정보 없음';
+  const d = new Date(ms);
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}. ${p(d.getMonth()+1)}. ${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+function fmtSize(b) {
+  if (b === undefined || b === null) return '';
+  if (b < 1024) return b + ' B';
+  if (b < 1024 * 1024) return (b / 1024).toFixed(1) + ' KB';
+  return (b / 1024 / 1024).toFixed(1) + ' MB';
+}
+// file.lastModified 기준 내림차순(최신순), 같으면 이름 오름차순
+function sortByModifiedDesc(files) {
+  return files.slice().sort((a, b) => ((b.lastModified || 0) - (a.lastModified || 0)) || String(a.name).localeCompare(String(b.name), 'ko'));
+}
+
+// 최근 연 파일: IndexedDB에 원본 Blob과 메타데이터(name, size, lastModified, openedAt, pages)를 저장
+const RECENT_DB = 'hwpx-viewer-recent-v5';
+const RECENT_STORE = 'files';
+const RECENT_LIMIT = 8;
+let recentMemFallback = [];
+let recentDbPromise = null;
+function openRecentDb() {
+  if (recentDbPromise) return recentDbPromise;
+  recentDbPromise = new Promise((resolve) => {
+    try {
+      if (!('indexedDB' in window)) return resolve(null);
+      const req = indexedDB.open(RECENT_DB, 1);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(RECENT_STORE)) db.createObjectStore(RECENT_STORE, { keyPath: 'id' });
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => resolve(null);
+    } catch (_) { resolve(null); }
+  });
+  return recentDbPromise;
+}
+function recentIdOf(name, size, lastModified) { return `${name}__${size || 0}__${lastModified || 0}`; }
+async function saveRecentFile(file, meta = {}) {
+  const lastModified = file.lastModified || Date.now();
+  const entry = {
+    id: recentIdOf(file.name, file.size, lastModified), name: file.name, size: file.size || 0,
+    lastModified, openedAt: Date.now(), pages: meta.pages || null, blob: file
+  };
+  const db = await openRecentDb();
+  if (!db) {
+    recentMemFallback = [entry, ...recentMemFallback.filter((e) => e.id !== entry.id)]
+      .sort((a, b) => (b.lastModified || 0) - (a.lastModified || 0)).slice(0, RECENT_LIMIT);
+    return;
+  }
+  try {
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(RECENT_STORE, 'readwrite');
+      const st = tx.objectStore(RECENT_STORE);
+      st.put(entry);
+      st.getAll().onsuccess = (ev) => {
+        const all = (ev.target.result || []).sort((a, b) => (b.openedAt || 0) - (a.openedAt || 0));
+        for (const old of all.slice(RECENT_LIMIT)) st.delete(old.id);
+      };
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error);
+    });
+  } catch (_) {
+    recentMemFallback = [entry, ...recentMemFallback.filter((e) => e.id !== entry.id)]
+      .sort((a, b) => (b.lastModified || 0) - (a.lastModified || 0)).slice(0, RECENT_LIMIT);
+  }
+}
+async function getRecentFiles() {
+  const db = await openRecentDb();
+  if (!db) return recentMemFallback.slice().sort((a, b) => (b.lastModified || 0) - (a.lastModified || 0));
+  try {
+    const all = await new Promise((resolve, reject) => {
+      const tx = db.transaction(RECENT_STORE, 'readonly');
+      const req = tx.objectStore(RECENT_STORE).getAll();
+      req.onsuccess = () => resolve(req.result || []);
+      req.onerror = () => reject(req.error);
+    });
+    return all.sort((a, b) => (b.lastModified || 0) - (a.lastModified || 0));
+  } catch (_) {
+    return recentMemFallback.slice().sort((a, b) => (b.lastModified || 0) - (a.lastModified || 0));
+  }
+}
+async function deleteRecentFile(id) {
+  recentMemFallback = recentMemFallback.filter((e) => e.id !== id);
+  const db = await openRecentDb();
+  if (!db) return;
+  try {
+    await new Promise((resolve) => {
+      const tx = db.transaction(RECENT_STORE, 'readwrite');
+      tx.objectStore(RECENT_STORE).delete(id);
+      tx.oncomplete = resolve; tx.onerror = resolve; tx.onabort = resolve;
+    });
+  } catch (_) {}
+}
+function buildFileItem(entry, opts = {}) {
+  const item = el('div', 'file-item');
+  const badge = el('span', 'fi-ext' + (extOf(entry.name) === 'hwp' ? ' hwp' : ''));
+  badge.textContent = extOf(entry.name).toUpperCase() || 'FILE';
+  const main = el('div', 'fi-main');
+  const nm = el('div', 'fi-name'); nm.textContent = entry.name;
+  const mt = el('div', 'fi-meta');
+  mt.textContent = `수정 ${fmtDateTime(entry.lastModified)}` + (entry.size ? ` · ${fmtSize(entry.size)}` : '') + (entry.pages ? ` · ${entry.pages}쪽` : '');
+  main.appendChild(nm); main.appendChild(mt);
+  item.appendChild(badge); item.appendChild(main);
+  item.addEventListener('click', () => {
+    if (opts.onPick) { opts.onPick(entry); return; }
+    try {
+      let f = entry.file || entry.blob;
+      if (!f) return;
+      if (!(f instanceof File)) f = new File([f], entry.name, { lastModified: entry.lastModified || Date.now() });
+      openHwpxFile(f);
+    } catch (_) { showToast('최근 파일을 다시 열지 못했습니다.'); }
+  });
+  if (!opts.onPick) {
+    const del = el('button', 'fi-del'); del.type = 'button'; del.textContent = '✕'; del.title = '목록에서 삭제';
+    del.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      await deleteRecentFile(entry.id);
+      refreshRecentList();
+    });
+    item.appendChild(del);
+  }
+  return item;
+}
+async function refreshRecentList() {
+  const card = document.getElementById('recentCard');
+  const list = document.getElementById('recentList');
+  if (!card || !list) return;
+  const recent = await getRecentFiles();
+  list.innerHTML = '';
+  if (!recent.length) { card.style.display = 'none'; return; }
+  card.style.display = 'block';
+  for (const e of recent) list.appendChild(buildFileItem(e));
+}
+function showPickOverlay(files) {
+  const ov = document.getElementById('pickOverlay');
+  const list = document.getElementById('pickList');
+  list.innerHTML = '';
+  const sub = el('div', 'pick-sub');
+  sub.textContent = `${files.length}개 파일 · 수정한 날짜 최신순 (문서를 누르면 바로 열립니다)`;
+  list.appendChild(sub);
+  files.forEach((f) => {
+    const entry = { id: recentIdOf(f.name, f.size, f.lastModified), name: f.name, size: f.size, lastModified: f.lastModified, file: f };
+    list.appendChild(buildFileItem(entry, { onPick: () => { ov.style.display = 'none'; openHwpxFile(f); } }));
+  });
+  ov.style.display = 'flex';
+}
+function handlePickedFiles(list) {
+  // 드래그앤드롭·파일 선택 모두 확장자(.hwpx/.hwp)를 동일하게 검사
+  const allowed = sortByModifiedDesc(list.filter((f) => isAllowedFile(f.name)));
+  const rejected = list.length - allowed.length;
+  if (!allowed.length) { showToast('HWPX/HWP 파일만 열 수 있습니다.'); return; }
+  if (rejected > 0) showToast(`HWPX/HWP가 아닌 파일 ${rejected}개는 제외했습니다.`, 3500);
+  if (allowed.length === 1) { openHwpxFile(allowed[0]); return; }
+  showPickOverlay(allowed);
+}
+
+// File Input & Drag-Drop
+const fileInput = document.getElementById('fileInput');
+const dropCard = document.getElementById('dropCard');
+const pickOverlay = document.getElementById('pickOverlay');
+const pickClose = document.getElementById('pickClose');
+pickClose.addEventListener('click', () => { pickOverlay.style.display = 'none'; });
+pickOverlay.addEventListener('click', (e) => { if (e.target === pickOverlay) pickOverlay.style.display = 'none'; });
+
+fileInput.addEventListener('change', (e) => {
+  const files = e.target.files ? Array.from(e.target.files) : [];
+  if (files.length) handlePickedFiles(files);
+  fileInput.value = '';
+});
+dropCard.addEventListener('dragover', (e) => { e.preventDefault(); dropCard.classList.add('dragover'); });
+dropCard.addEventListener('dragleave', () => dropCard.classList.remove('dragover'));
+dropCard.addEventListener('drop', (e) => {
+  e.preventDefault();
+  dropCard.classList.remove('dragover');
+  const files = e.dataTransfer && e.dataTransfer.files ? Array.from(e.dataTransfer.files) : [];
+  if (files.length) handlePickedFiles(files);
+});
+window.addEventListener('load', () => { refreshRecentList(); });
+
+// ---------- XML HELPERS ----------
+function firstChild(el, localName) {
+  if (!el) return null;
+  for (let ch = el.firstChild; ch; ch = ch.nextSibling) {
+    if (ch.nodeType === 1 && ch.localName === localName) return ch;
+  }
+  return null;
+}
+function directChildren(el, localName) {
+  const out = [];
+  if (!el) return out;
+  for (let ch = el.firstChild; ch; ch = ch.nextSibling) {
+    if (ch.nodeType === 1 && ch.localName === localName) out.push(ch);
+  }
+  return out;
+}
+function findShallow(el, localName, maxDepth = 4) {
+  if (!el || maxDepth <= 0) return null;
+  for (let ch = el.firstChild; ch; ch = ch.nextSibling) {
+    if (ch.nodeType === 1) {
+      if (ch.localName === localName) return ch;
+      const found = findShallow(ch, localName, maxDepth - 1);
+      if (found) return found;
+    }
+  }
+  return null;
+}
+function numAttr(el, name, def = 0) {
+  if (!el) return def;
+  const v = parseFloat(el.getAttribute(name));
+  return isNaN(v) ? def : v;
+}
+function hu(v) { return (typeof v === 'number' ? v : parseFloat(v) || 0) * K; }
+function el(tag, cls) { const e = document.createElement(tag); if (cls) e.className = cls; return e; }
+
+// HWP private-use symbol glyphs (한컴 심볼 폰트) -> 유니코드 대체
+const SYM_MAP = {
+  '\u{F02B1}': '\u2460', '\u{F02B2}': '\u2461', '\u{F02B3}': '\u2462', '\u{F02B4}': '\u2463', '\u{F02B5}': '\u2464',
+  '\u{F02B6}': '\u2465', '\u{F02B7}': '\u2466', '\u{F02B8}': '\u2467', '\u{F02B9}': '\u2468',
+  '\u{F02A1}': '\u2776', '\u{F02A2}': '\u2777', '\u{F02A3}': '\u2778', '\u{F02A4}': '\u2779', '\u{F02A5}': '\u277A'
+};
+
+// ---------- HEADER.XML PARSING ----------
+function fontStack(hangulFace, latinFace) {
+  const f = (hangulFace || latinFace || '').trim();
+  const l = (latinFace || '').trim();
+  const low = f.toLowerCase();
+  const serifKw = ['명조', '바탕', '궁서', '신명', 'batang', 'serif', 'myungjo', 'times'];
+  const isSerif = serifKw.some((k) => low.includes(k));
+  if (isSerif) {
+    return `"${f}", "${l}", "Noto Serif KR", "Noto Serif CJK KR", "Nanum Myeongjo", "Batang", "AppleMyungjo", serif`;
+  }
+  return `"${f}", "${l}", "Noto Sans KR", "Noto Sans CJK KR", "Malgun Gothic", "Apple SD Gothic Neo", sans-serif`;
+}
+
+function mapBorderCss(bEl) {
+  if (!bEl) return null;
+  const type = (bEl.getAttribute('type') || 'NONE').toUpperCase();
+  if (type === 'NONE') return null;
+  const color = bEl.getAttribute('color') || '#000000';
+  const wStr = bEl.getAttribute('width') || '0.12 mm';
+  const mm = parseFloat(wStr);
+  const wpx = Math.max(0.35, (isNaN(mm) ? 0.12 : mm) * 96 / 25.4);
+  let style = 'solid';
+  if (type.includes('DOUBLE')) style = 'double';
+  else if (type.includes('DASH') || type.includes('DOT') || type.includes('CIRCLE')) {
+    // 한글은 0.1~0.12mm 같은 극세 DASH 선을 사실상 실선처럼 출력한다
+    style = (wpx >= 0.6) ? (type.includes('DOT') || type.includes('CIRCLE') ? 'dotted' : 'dashed') : 'solid';
+  }
+  let width = wpx;
+  if (style === 'double') width = Math.max(3, wpx * 1.5);
+  return { type, style, width, color };
+}
+
+function parseFillBrush(bf) {
+  // fillBrush lives in hc namespace (core) in most files, but match by localName
+  let fb = null;
+  for (let ch = bf.firstChild; ch; ch = ch.nextSibling) {
+    if (ch.nodeType === 1 && ch.localName === 'fillBrush') { fb = ch; break; }
+  }
+  if (!fb) return null;
+  for (let ch = fb.firstChild; ch; ch = ch.nextSibling) {
+    if (ch.nodeType !== 1) continue;
+    if (ch.localName === 'winBrush') {
+      const fc = ch.getAttribute('faceColor');
+      if (fc && fc.toLowerCase() !== 'none') return { css: fc };
+    } else if (ch.localName === 'gradation') {
+      const colors = [];
+      for (let c = ch.firstChild; c; c = c.nextSibling) {
+        if (c.nodeType === 1 && c.localName === 'color') colors.push(c.getAttribute('value') || '#ffffff');
+      }
+      if (colors.length >= 2) {
+        const type = (ch.getAttribute('type') || 'LINEAR').toUpperCase();
+        if (type === 'RADIAL') {
+          const cx = numAttr(ch, 'centerX', 50), cy = numAttr(ch, 'centerY', 50);
+          return { css: `radial-gradient(circle at ${cx}% ${cy}%, ${colors.join(', ')})` };
+        }
+        const angle = numAttr(ch, 'angle', 0);
+        return { css: `linear-gradient(${angle}deg, ${colors.join(', ')})` };
+      }
+    } else if (ch.localName === 'imgBrush') {
+      // image fill not supported -> none
+    }
+  }
+  return null;
+}
+
+function parseHeaderXml(hdrDoc) {
+  const fontH = {}, fontL = {};
+  const charMap = {}, paraMap = {}, bfMap = {};
+  const root = hdrDoc.documentElement;
+  const refList = findShallow(root, 'refList', 2) || root;
+
+  // 1. fontfaces
+  for (const ff of directChildren(firstChild(refList, 'fontfaces'), 'fontface')) {
+    const lang = (ff.getAttribute('lang') || '').toUpperCase();
+    const target = lang === 'HANGUL' ? fontH : (lang === 'LATIN' ? fontL : null);
+    if (!target) continue;
+    for (const fEl of directChildren(ff, 'font')) {
+      target[fEl.getAttribute('id')] = fEl.getAttribute('face') || '';
+    }
+  }
+
+  // 2. charPr
+  for (const cp of directChildren(firstChild(refList, 'charProperties'), 'charPr')) {
+    const id = cp.getAttribute('id');
+    const pt = numAttr(cp, 'height', 1000) / 100;
+    const textColor = cp.getAttribute('textColor') || '#000000';
+    const shade = cp.getAttribute('shadeColor');
+    const st = {
+      pt,
+      color: (textColor.toLowerCase() === 'none') ? '#000000' : textColor,
+      bg: (shade && shade.toLowerCase() !== 'none') ? shade : null,
+      bold: false, sup: false,
+      ul: null, strike: null,
+      ratio: 100, spacing: 0, relSz: 100, offset: 0,
+      fontFamily: null
+    };
+    const fontRef = firstChild(cp, 'fontRef');
+    let fontId = '0';
+    if (fontRef) {
+      const hid = fontRef.getAttribute('hangul');
+      const lid = fontRef.getAttribute('latin');
+      fontId = hid || lid || '0';
+      st.fontFamily = fontStack(fontH[hid], fontL[lid]);
+    }
+    for (let sub = cp.firstChild; sub; sub = sub.nextSibling) {
+      if (sub.nodeType !== 1) continue;
+      const ln = sub.localName;
+      if (ln === 'bold') st.bold = true;
+      else if (ln === 'supscript') st.sup = true;
+      else if (ln === 'underline') {
+        if ((sub.getAttribute('type') || 'NONE').toUpperCase() !== 'NONE') st.ul = sub.getAttribute('color') || '#000000';
+      } else if (ln === 'strikeout') {
+        const sh = (sub.getAttribute('shape') || 'NONE').toUpperCase();
+        if (sh !== 'NONE' && sh !== '3D') st.strike = sub.getAttribute('color') || '#000000';
+      } else if (ln === 'ratio') st.ratio = numAttr(sub, 'hangul', 100);
+      else if (ln === 'spacing') st.spacing = numAttr(sub, 'hangul', 0);
+      else if (ln === 'relSz') st.relSz = numAttr(sub, 'hangul', 100);
+      else if (ln === 'offset') st.offset = numAttr(sub, 'hangul', 0);
+    }
+    if (!st.fontFamily) st.fontFamily = fontStack(fontH[fontId], fontL[fontId]);
+    // 한컴 전용 제목/굵은 글꼴은 bold 플래그 없이도 굵게 표시되므로 대체 글꼴에서 굵기 힌트 적용
+    const faceName = (fontH[fontId] || '').toLowerCase();
+    if (/헤드라인|견고딕|윤고딕\s*24|윤고딕\s*230|윤고딕\s*240|hy헤드라인/.test(faceName)) st.weightHint = 700;
+    else if (/윤고딕\s*220/.test(faceName)) st.weightHint = 600;
+    charMap[id] = st;
+  }
+
+  // 3. paraPr
+  for (const pp of directChildren(firstChild(refList, 'paraProperties'), 'paraPr')) {
+    const id = pp.getAttribute('id');
+    const alignEl = firstChild(pp, 'align');
+    const align = alignEl ? (alignEl.getAttribute('horizontal') || 'LEFT').toUpperCase() : 'LEFT';
+    const sw = firstChild(pp, 'switch');
+    const caseEl = sw ? firstChild(sw, 'case') : null;
+    const mgParent = caseEl || pp;
+    const mgEl = firstChild(mgParent, 'margin') || findShallow(pp, 'margin', 4);
+    const m = { intent: 0, left: 0, right: 0, prev: 0, next: 0 };
+    if (mgEl) {
+      for (const k of Object.keys(m)) {
+        const e = firstChild(mgEl, k);
+        if (e) m[k] = numAttr(e, 'value', 0);
+      }
+    }
+    const lsEl = firstChild(mgParent, 'lineSpacing') || findShallow(pp, 'lineSpacing', 4);
+    const lsType = lsEl ? (lsEl.getAttribute('type') || 'PERCENT').toUpperCase() : 'PERCENT';
+    const lsVal = lsEl ? numAttr(lsEl, 'value', 160) : 160;
+    const bEl = firstChild(pp, 'border');
+    let border = null;
+    if (bEl) {
+      border = {
+        bfId: bEl.getAttribute('borderFillIDRef'),
+        offL: numAttr(bEl, 'offsetLeft', 0), offR: numAttr(bEl, 'offsetRight', 0),
+        offT: numAttr(bEl, 'offsetTop', 0), offB: numAttr(bEl, 'offsetBottom', 0)
+      };
+    }
+    paraMap[id] = { align, intent: m.intent, left: m.left, right: m.right, prev: m.prev, next: m.next, lsType, lsVal, border };
+  }
+
+  // 4. borderFill
+  for (const bf of directChildren(firstChild(refList, 'borderFills'), 'borderFill')) {
+    const id = bf.getAttribute('id');
+    const sides = { left: null, right: null, top: null, bottom: null };
+    for (const sd of ['left', 'right', 'top', 'bottom']) {
+      const e = firstChild(bf, sd + 'Border');
+      if (e) sides[sd] = mapBorderCss(e);
+    }
+    const fill = parseFillBrush(bf);
+    bfMap[id] = { sides, bg: fill ? fill.css : null };
+  }
+
+  return { charMap, paraMap, bfMap, defaultChar: { pt: 10, color: '#000000', bg: null, bold: false, sup: false, ul: null, strike: null, ratio: 100, spacing: 0, relSz: 100, offset: 0, fontFamily: fontStack('', '') } };
+}
+
+const DEFAULT_PARA = { align: 'LEFT', intent: 0, left: 0, right: 0, prev: 0, next: 0, lsType: 'PERCENT', lsVal: 160, border: null };
+
+// ---------- SHAPE / BLOCK TAGS ----------
+const SHAPE_TAGS = new Set(['rect', 'ellipse', 'polygon', 'line', 'connectLine', 'curve', 'arc', 'container', 'ooxmlChart', 'chart']);
+
+// ---------- LINE RENDERING ----------
+function makeSpan(text, cs) {
+  const span = document.createElement('span');
+  span.textContent = text;
+  const fs = cs.pt * PT2PX * ((cs.relSz || 100) / 100);
+  span.style.fontSize = fs.toFixed(2) + 'px';
+  if (cs.color && cs.color.toLowerCase() !== '#000000') span.style.color = cs.color;
+  if (cs.bold) span.style.fontWeight = '700';
+  else if (cs.weightHint) span.style.fontWeight = String(cs.weightHint);
+  if (cs.fontFamily) span.style.fontFamily = cs.fontFamily;
+  if (cs.bg) span.style.backgroundColor = cs.bg;
+  if (cs.spacing) {
+    if (cs.spacing < 0) {
+      // 한글 '자간' 음수(좁은 자간): 글자 폭 자체를 %로 축소 (fitAllLines에서 폭/스케일 확정)
+      span.style.display = 'inline-block';
+      span.style.whiteSpace = 'pre';
+      span.dataset.sp = String(cs.spacing);
+    } else {
+      span.style.letterSpacing = (cs.spacing / 100 * fs).toFixed(2) + 'px';
+    }
+  }
+  const decos = [];
+  if (cs.ul) decos.push('underline');
+  if (cs.strike) decos.push('line-through');
+  if (decos.length) {
+    span.style.textDecorationLine = decos.join(' ');
+    if (cs.ul) span.style.textDecorationColor = cs.ul;
+  }
+  if (cs.sup) span.style.verticalAlign = 'super';
+  else if (cs.offset) span.style.verticalAlign = (cs.offset > 0 ? 'super' : 'sub');
+  return span;
+}
+
+function buildLineEl(chars, from, to, paraPr, isLastSeg, styles) {
+  let end = to;
+  while (end > from && chars[end - 1] && chars[end - 1].ch === '\n') end--;
+  if (end <= from) return null;
+  let anyText = false;
+  for (let i = from; i < end; i++) {
+    if (chars[i].ch !== '\t') { anyText = true; break; }
+  }
+  if (!anyText) return null;
+
+  const ln = el('div', 'ln');
+  const lt = el('span', 'lt');
+  lt.style.tabSize = '2';
+  let curCs = null, buf = '';
+  const flush = () => {
+    if (buf && curCs) lt.appendChild(makeSpan(buf, curCs));
+    buf = '';
+  };
+  for (let i = from; i < end; i++) {
+    const c = chars[i];
+    if (c.ch === '\t') {
+      if (c.tabW > 0) {
+        flush();
+        const tb = document.createElement('span');
+        tb.style.display = 'inline-block';
+        tb.style.width = hu(c.tabW).toFixed(2) + 'px';
+        tb.style.whiteSpace = 'pre';
+        tb.style.overflow = 'hidden';
+        tb.style.verticalAlign = 'baseline';
+        const ld = c.leader || 0;
+        if (ld === 3) tb.textContent = '\u00B7'.repeat(120);
+        else if (ld === 2) tb.textContent = '-'.repeat(120);
+        else if (ld === 1) tb.textContent = '_'.repeat(120);
+        lt.appendChild(tb);
+      } else buf += '\t';
+    }
+    else if (c.cs !== curCs) { flush(); curCs = c.cs; buf = c.ch; }
+    else buf += c.ch;
+  }
+  flush();
+  ln.appendChild(lt);
+  ln._align = paraPr.align;
+  ln._justify = (paraPr.align === 'DISTRIBUTE') || (paraPr.align === 'JUSTIFY' && !isLastSeg);
+  return ln;
+}
+
+function placeLine(ln, leftPx, topPx, widthPx, heightPx, align, justify) {
+  ln.style.left = leftPx.toFixed(2) + 'px';
+  ln.style.top = topPx.toFixed(2) + 'px';
+  ln.style.height = heightPx.toFixed(2) + 'px';
+  ln.style.lineHeight = heightPx.toFixed(2) + 'px';
+  if (widthPx > 0) ln.style.width = widthPx.toFixed(2) + 'px';
+  ln.dataset.w = widthPx.toFixed(2);
+  ln.dataset.align = (align === 'CENTER') ? 'center' : (align === 'RIGHT' ? 'right' : 'left');
+  ln.style.textAlign = ln.dataset.align;
+  if (justify && widthPx > 0) ln.dataset.justify = '1';
+}
+
+function fitAllLines() {
+  // 음수 자간(글자 폭 축소) 처리: 자연 폭을 잰 뒤 박스 폭을 줄이고 scaleX로 글리프도 축소
+  document.querySelectorAll('.pg span[data-sp]').forEach((sp) => {
+    const nat = sp.getBoundingClientRect().width;
+    if (!(nat > 0)) return;
+    const k = Math.max(0.5, 1 + parseFloat(sp.dataset.sp) / 100);
+    sp.style.width = (nat * k).toFixed(3) + 'px';
+    sp.style.transform = `scaleX(${k.toFixed(4)})`;
+    sp.style.transformOrigin = 'left center';
+  });
+  const lines = document.querySelectorAll('.pg .ln');
+  lines.forEach((ln) => {
+    const lt = ln.firstElementChild;
+    if (!lt) return;
+    const avail = parseFloat(ln.dataset.w || '0');
+    if (!(avail > 0)) return;
+    lt.style.width = 'max-content';
+    const natural = lt.getBoundingClientRect().width;
+    lt.style.width = '';
+    if (natural > avail + 0.5) {
+      const cellIn = ln.closest ? ln.closest('.cell-in') : null;
+      if (cellIn && natural > avail * 1.28) {
+        // 셀 안 문단의 lineseg가 실제 줄바꿈을 담지 못한 경우(한 줄로 비정상 과적 시):
+        // 글자를 짜부라뜨리지 않고 셀 폭에 맞춰 자연스럽게 줄바꿈한다.
+        const oldH = parseFloat(ln.style.height || '0') || 0;
+        const pitch = parseFloat(ln.dataset.pitch || '0') || (oldH * 1.4);
+        ln.classList.add('wrap-reflow');
+        ln.style.whiteSpace = 'normal';
+        ln.style.height = 'auto';
+        if (pitch > 0) ln.style.lineHeight = pitch.toFixed(2) + 'px';
+        lt.style.display = 'block';
+        lt.style.width = avail.toFixed(2) + 'px';
+        lt.style.whiteSpace = 'pre-wrap';
+        lt.style.overflowWrap = 'anywhere';
+        lt.querySelectorAll('span').forEach((s) => { if (!s.dataset.sp) s.style.whiteSpace = 'inherit'; });
+        const newH = ln.getBoundingClientRect().height;
+        const delta = newH - oldH;
+        if (delta > 0.5) {
+          const va = cellIn.dataset.va || 'TOP';
+          const top = parseFloat(cellIn.style.top || '0') || 0;
+          if (va === 'CENTER') cellIn.style.top = Math.max(0, top - delta / 2).toFixed(2) + 'px';
+          else if (va === 'BOTTOM') cellIn.style.top = Math.max(0, top - delta).toFixed(2) + 'px';
+        }
+        return;
+      }
+      const k = avail / natural;
+      lt.style.transform = `scaleX(${k.toFixed(5)})`;
+      lt.style.transformOrigin = (ln.dataset.align === 'right') ? 'right top' : (ln.dataset.align === 'center' ? 'center top' : 'left top');
+    } else if (ln.dataset.justify === '1' && natural >= avail * 0.72) {
+      // 양쪽/배분 정렬: 대체 글꼴(Noto 계열)이 원본 글꼴보다 좁아도 양쪽 끝이 본문 오른쪽 여백(horzsize)에 닿도록
+      // 줄 박스 폭을 avail로 맞추고 양쪽 정렬한다. (이전 v4는 natural >= 0.93*avail일 때만 적용해
+      // 약 0.90~0.93 폭인 한글 본문 줄들이 오른쪽 여백에 닿지 못하는 경우가 많았다)
+      lt.style.display = 'block';
+      lt.style.width = avail.toFixed(2) + 'px';
+      lt.style.textAlign = 'justify';
+      lt.style.textAlignLast = 'justify';
+    }
+  });
+}
+
+// ---------- PARAGRAPH CHAR COLLECTION ----------
+function collectParagraph(pEl, styles, ctrlsOut) {
+  const chars = [];
+  const blocks = [];
+  const ctrls = ctrlsOut || [];
+  const runs = directChildren(pEl, 'run');
+  const pushChars = (text, cs) => {
+    for (const ch of text) chars.push({ ch: SYM_MAP[ch] || ch, cs });
+  };
+  for (const run of runs) {
+    const cs = styles.charMap[run.getAttribute('charPrIDRef')] || styles.defaultChar;
+    for (let ch = run.firstChild; ch; ch = ch.nextSibling) {
+      if (ch.nodeType !== 1) continue;
+      const ln = ch.localName;
+      if (ln === 't') {
+        if (ch.text) pushChars(ch.text, cs);
+        for (let sub = ch.firstChild; sub; sub = sub.nextSibling) {
+          if (sub.nodeType === 3) { if (sub.nodeValue) pushChars(sub.nodeValue, cs); }
+          else if (sub.nodeType === 1) {
+            const sl = sub.localName;
+            if (sl === 'lineBreak') chars.push({ ch: '\n', cs });
+            else if (sl === 'tab') {
+              const tw = parseFloat(sub.getAttribute('width') || '0') || 0;
+              const ld = parseInt(sub.getAttribute('leader') || '0', 10) || 0;
+              chars.push({ ch: '\t', cs, tabW: tw, leader: ld });
+            }
+            else if (sl === 'fwSpace' || sl === 'nbSpace') chars.push({ ch: '\u00A0', cs });
+          }
+        }
+      } else if (ln === 'tab') chars.push({ ch: '\t', cs });
+      else if (ln === 'lineBreak') chars.push({ ch: '\n', cs });
+      else if (ln === 'fwSpace' || ln === 'nbSpace') chars.push({ ch: '\u00A0', cs });
+      else if (ln === 'tbl') blocks.push({ kind: 'tbl', el: ch });
+      else if (ln === 'pic') blocks.push({ kind: 'pic', el: ch });
+      else if (SHAPE_TAGS.has(ln)) blocks.push({ kind: 'shape', el: ch });
+      else if (ln === 'ctrl') {
+        let hasColPr = false;
+        for (const c of ch.children) {
+          ctrls.push(c);
+          if (c.localName === 'colPr') hasColPr = true;
+        }
+        // 한글 내부 문자표에서 단 정의(colPr) 컨트롤은 textpos 상 8자를 차지함
+        if (hasColPr) { for (let k = 0; k < 8; k++) chars.push({ ch: '\u200B', cs }); }
+      }
+    }
+  }
+  return { chars, blocks, ctrls };
+}
+
+function getLines(pEl) {
+  return directChildren(firstChild(pEl, 'linesegarray'), 'lineseg');
+}
+
+// 문단 안(표 셀·글상자·그룹 등 중첩 문단 포함)에 들어 있는 컨트롤을 문서 순서대로 수집한다.
+// 한글은 쪽번호/쪽 감춤/번호 재시작/머리말/꼬리말 컨트롤을 표지 표 안이나 글상자 안 문단에 넣기도 한다.
+function collectCtrlEls(pEl) {
+  const out = [];
+  const ctrls = pEl.getElementsByTagNameNS('*', 'ctrl');
+  for (let i = 0; i < ctrls.length; i++) {
+    for (let c = ctrls[i].firstChild; c; c = c.nextSibling) {
+      if (c.nodeType === 1 && /^(pageNum|pageHiding|newNum|header|footer)$/.test(c.localName)) out.push(c);
+    }
+  }
+  return out;
+}
+
+function indentExtraPx(pp, si) {
+  if (!pp) return 0;
+  if (si === 0 && pp.intent > 0) return hu(pp.intent);
+  if (si > 0 && pp.intent < 0) return hu(-pp.intent);
+  return 0;
+}
+
+// ---------- IMAGES ----------
+function getMimeFromFilename(name) {
+  const ext = name.split('.').pop().toLowerCase();
+  if (ext === 'png') return 'image/png';
+  if (ext === 'gif') return 'image/gif';
+  if (ext === 'webp') return 'image/webp';
+  if (ext === 'bmp') return 'image/bmp';
+  if (ext === 'svg') return 'image/svg+xml';
+  return 'image/jpeg';
+}
+
+function createImageLoader(zip) {
+  const nameMap = {};
+  Object.keys(zip.files).forEach((k) => {
+    if (/^BinData\//i.test(k) && !zip.files[k].dir) {
+      const base = k.split('/').pop().replace(/\.[^.]+$/, '').toLowerCase();
+      nameMap[base] = k;
+    }
+  });
+  const urls = {};
+  async function ensureRefs(refs) {
+    for (const ref of refs) {
+      if (!ref || urls[ref]) continue;
+      const key = nameMap[String(ref).toLowerCase()];
+      if (!key) continue;
+      const u8 = await zip.files[key].async('uint8array');
+      const blob = new Blob([u8], { type: getMimeFromFilename(key) });
+      const url = URL.createObjectURL(blob);
+      activeObjectUrls.push(url);
+      urls[ref] = url;
+    }
+  }
+  return { urls, ensureRefs };
+}
+
+// ---------- PAGE STATE ----------
+let docState = null; // current open document state
+
+function extractSectionConfig(sDoc) {
+  const cfg = {
+    wHu: 59528, hHu: 84186,
+    mL: 5669, mR: 5669, mT: 4251, mB: 4251, gutter: 0, hdr: 2834, ftr: 2834,
+    gutterType: 'LEFT_ONLY', landscape: false, colCount: 1
+  };
+  const pagePr = findShallow(sDoc.documentElement, 'pagePr', 5);
+  if (pagePr) {
+    let w = numAttr(pagePr, 'width', 59528), h = numAttr(pagePr, 'height', 84186);
+    // HWPX의 landscape 속성: WIDELY = 세로, NARROWLY = 가로(용지 치수는 세로 기준으로 저장됨)
+    const land = (pagePr.getAttribute('landscape') || '').toUpperCase();
+    cfg.landscape = (land === 'NARROWLY');
+    if (cfg.landscape && w < h) { const t = w; w = h; h = t; }
+    cfg.wHu = w; cfg.hHu = h;
+    const m = firstChild(pagePr, 'margin');
+    if (m) {
+      cfg.mL = numAttr(m, 'left', 5669); cfg.mR = numAttr(m, 'right', 5669);
+      cfg.mT = numAttr(m, 'top', 4251); cfg.mB = numAttr(m, 'bottom', 4251);
+      cfg.gutter = numAttr(m, 'gutter', 0);
+      cfg.hdr = numAttr(m, 'header', 2834); cfg.ftr = numAttr(m, 'footer', 2834);
+    }
+    cfg.gutterType = (pagePr.getAttribute('gutterType') || 'LEFT_ONLY').toUpperCase();
+  }
+  const colPr = findShallow(sDoc.documentElement, 'colPr', 6);
+  if (colPr) cfg.colCount = Math.max(1, numAttr(colPr, 'colCount', 1));
+  cfg.wPx = hu(cfg.wHu); cfg.hPx = hu(cfg.hHu);
+  // 1쪽 기준 계산값(참조용). 실제 쪽별 여백은 newDocPage에서 computePageGeom(cfg, pageSeq)로 계산한다.
+  const g1 = computePageGeom(cfg, 1);
+  cfg.bodyX = g1.bodyX; cfg.bodyY = g1.bodyY; cfg.bodyW = g1.bodyW; cfg.capHu = g1.capHu;
+  return cfg;
+}
+
+// ---------- PAGE GEOMETRY (HWPX pagePr / margin 정확 반영) ----------
+// 한글 도움말·OWPML 규격 기준:
+//  · 본문 위 = top + header (머리말/꼬리말 여백은 내용 유무와 무관하게 항상 공간을 차지)
+//  · 본문 아래 = pageH - (bottom + footer)
+//  · 머리말 영역 = [top, top+header], 꼬리말 영역 = [pageH-(bottom+footer), pageH-footer]
+//  · 제본(gutter): LEFT_ONLY=왼쪽 / LEFT_RIGHT(맞쪽)=홀수 왼쪽·짝수 오른쪽(안쪽) / TOP_BOTTOM(위로)=위쪽
+//  · landscape="NARROWLY"이면 width/height를 교환(호출 전 cfg에서 이미 교환됨)
+function computePageGeom(cfg, pageSeq) {
+  let mL = cfg.mL, mR = cfg.mR, mT = cfg.mT, mB = cfg.mB;
+  const g = cfg.gutter || 0;
+  const isEven = ((pageSeq || 1) % 2 === 0);
+  if (cfg.gutterType === 'LEFT_RIGHT') {
+    if (isEven) mR += g; else mL += g;
+  } else if (cfg.gutterType === 'TOP_BOTTOM') {
+    mT += g;
+  } else {
+    mL += g; // LEFT_ONLY
+  }
+  const wPx = hu(cfg.wHu), hPx = hu(cfg.hHu);
+  let bodyX = hu(mL), bodyY = hu(mT + cfg.hdr);
+  let bodyRight = hu(cfg.wHu - mR), bodyBottom = hu(cfg.hHu - cfg.mB - cfg.ftr);
+  // 여백 합이 용지보다 커 본문이 사라지는 비정상 값 방어: 용지의 5% 여백으로 폴백
+  if (bodyRight - bodyX <= 1) { bodyX = wPx * 0.05; bodyRight = wPx * 0.95; }
+  if (bodyBottom - bodyY <= 1) { bodyY = hPx * 0.05; bodyBottom = hPx * 0.95; }
+  const bodyW = Math.max(10, bodyRight - bodyX);
+  const bodyH = Math.max(10, bodyBottom - bodyY);
+  return {
+    wHu: cfg.wHu, hHu: cfg.hHu, wPx, hPx, mL, mR, mT, mB, hdr: cfg.hdr, ftr: cfg.ftr, gutterType: cfg.gutterType,
+    bodyX, bodyY, bodyRight, bodyBottom, bodyW, bodyH,
+    capHu: bodyH / K, // 본문 높이(HWPUNIT)
+    hdrTop: hu(mT), ftrTop: hu(cfg.hHu - cfg.mB - cfg.ftr)
+  };
+}
+
+// ---------- TABLE RENDERING ----------
+function buildTableBlock(tblEl, styles, ctx, rowSel) {
+  const szEl = firstChild(tblEl, 'sz');
+  const szW = szEl ? numAttr(szEl, 'width', 10000) : 10000;
+  const szH = szEl ? numAttr(szEl, 'height', 0) : 0;
+  const inM = firstChild(tblEl, 'inMargin');
+  const inMargin = {
+    l: inM ? numAttr(inM, 'left', 0) : 0, r: inM ? numAttr(inM, 'right', 0) : 0,
+    t: inM ? numAttr(inM, 'top', 0) : 0, b: inM ? numAttr(inM, 'bottom', 0) : 0
+  };
+  const outM = firstChild(tblEl, 'outMargin');
+  const outMargin = {
+    l: outM ? numAttr(outM, 'left', 0) : 0, r: outM ? numAttr(outM, 'right', 0) : 0,
+    t: outM ? numAttr(outM, 'top', 0) : 0, b: outM ? numAttr(outM, 'bottom', 0) : 0
+  };
+  const trs = directChildren(tblEl, 'tr');
+  const rowCnt = Math.max(numAttr(tblEl, 'rowCnt', trs.length), trs.length);
+  let colCnt = numAttr(tblEl, 'colCnt', 0);
+
+  // parse cells
+  const cells = [];
+  trs.forEach((tr, ri) => {
+    directChildren(tr, 'tc').forEach((tc) => {
+      const addr = firstChild(tc, 'cellAddr');
+      const span = firstChild(tc, 'cellSpan');
+      const csz = firstChild(tc, 'cellSz');
+      const cm = firstChild(tc, 'cellMargin');
+      const col = addr ? numAttr(addr, 'colAddr', 0) : 0;
+      const row = addr ? numAttr(addr, 'rowAddr', ri) : ri;
+      const cs = span ? numAttr(span, 'colSpan', 1) : 1;
+      const rs = span ? numAttr(span, 'rowSpan', 1) : 1;
+      const w = csz ? numAttr(csz, 'width', 0) : 0;
+      const h = csz ? numAttr(csz, 'height', 0) : 0;
+      const hasMargin = tc.getAttribute('hasMargin') === '1';
+      const pad = hasMargin && cm ? {
+        l: numAttr(cm, 'left', 0), r: numAttr(cm, 'right', 0), t: numAttr(cm, 'top', 0), b: numAttr(cm, 'bottom', 0)
+      } : inMargin;
+      const subList = firstChild(tc, 'subList');
+      const vertAlign = subList ? (subList.getAttribute('vertAlign') || 'TOP').toUpperCase() : 'TOP';
+      // 셀 내용이 필요로 하는 높이(문단별 lineseg vertpos+vertsize의 최댓값 + 상하 셀 여백).
+      // 일부 HWPX는 그림/큰 내용을 품은 자동 높이 행의 cellSz.height를 아주 작게(예: 282) 저장하므로,
+      // 선언 높이 합이 표 높이(sz.height)와 크게 다를 때 내용 높이 기준으로 행 높이를 보정한다.
+      let cellContentHu = 0;
+      if (subList) {
+        for (const sp of directChildren(subList, 'p')) {
+          const lsa = firstChild(sp, 'linesegarray');
+          if (!lsa) continue;
+          for (let sg = lsa.firstChild; sg; sg = sg.nextSibling) {
+            if (sg.nodeType === 1 && sg.localName === 'lineseg') {
+              const end = numAttr(sg, 'vertpos', 0) + numAttr(sg, 'vertsize', 0);
+              if (end > cellContentHu) cellContentHu = end;
+            }
+          }
+        }
+      }
+      const reqH = Math.max(h, cellContentHu + pad.t + pad.b);
+      cells.push({ tc, col, row, cs, rs, w, h, pad, vertAlign, bfId: tc.getAttribute('borderFillIDRef'), subList, reqH });
+      if (col + cs > colCnt) colCnt = col + cs;
+    });
+  });
+  if (colCnt <= 0) colCnt = 1;
+
+  // column widths
+  const colW = new Array(colCnt).fill(0);
+  cells.forEach((c) => { if (c.cs === 1 && c.w > 0) colW[c.col] = c.w; });
+  let known = 0, unknown = 0;
+  colW.forEach((w) => { if (w > 0) known += w; else unknown++; });
+  if (unknown > 0) {
+    const avg = known > 0 && (szW - known) > 0 ? (szW - known) / unknown : (szW / colCnt);
+    for (let i = 0; i < colCnt; i++) if (!colW[i]) colW[i] = avg;
+  }
+  let csum = colW.reduce((a, b) => a + b, 0);
+  if (csum > 0) { for (let i = 0; i < colCnt; i++) colW[i] = colW[i] * szW / csum; }
+
+  // row heights
+  const rowH = new Array(rowCnt).fill(0);
+  cells.forEach((c) => { if (c.rs === 1) rowH[c.row] = Math.max(rowH[c.row], c.h); });
+  cells.forEach((c) => {
+    if (c.rs > 1) {
+      let cur = 0;
+      for (let r = c.row; r < c.row + c.rs && r < rowCnt; r++) cur += rowH[r];
+      if (cur < c.h) {
+        const last = Math.min(rowCnt - 1, c.row + c.rs - 1);
+        rowH[last] += (c.h - cur);
+      }
+    }
+  });
+  const realRowCnt = Math.max(rowCnt, cells.reduce((m, c) => Math.max(m, c.row + c.rs), 0));
+  while (rowH.length < realRowCnt) rowH.push(0);
+  let rsum = rowH.reduce((a, b) => a + b, 0);
+  if (szH > 0 && rsum > 0 && Math.abs(rsum - szH) / szH < 0.25) {
+    const k = szH / rsum;
+    for (let i = 0; i < rowH.length; i++) rowH[i] *= k;
+  } else {
+    // 선언된 cellSz.height 합이 표 높이(sz.height)와 크게 다를 때: 내용 높이 기준 행 높이를 계산해
+    // 그 합이 표 높이와 일치하면(±10%) 그 값을 사용한다. (예: 인포그래픽/그림을 품은 1행 표)
+    const cRowH = new Array(rowH.length).fill(0);
+    cells.forEach((c) => { if (c.rs === 1) cRowH[c.row] = Math.max(cRowH[c.row], c.reqH || c.h); });
+    cells.forEach((c) => {
+      if (c.rs > 1) {
+        let cur = 0;
+        for (let r = c.row; r < c.row + c.rs && r < cRowH.length; r++) cur += cRowH[r];
+        const need = c.reqH || c.h;
+        if (cur < need) { const last = Math.min(cRowH.length - 1, c.row + c.rs - 1); cRowH[last] += (need - cur); }
+      }
+    });
+    const csum = cRowH.reduce((a, b) => a + b, 0);
+    if (!(rowSel && rowSel.length) && szH > 0 && csum > 0 && Math.abs(csum - szH) / szH < 0.10) {
+      for (let i = 0; i < rowH.length; i++) rowH[i] = cRowH[i];
+      const k = szH / csum;
+      for (let i = 0; i < rowH.length; i++) rowH[i] *= k;
+    } else if (rsum === 0) {
+      if (csum > 0) { for (let i = 0; i < rowH.length; i++) rowH[i] = cRowH[i]; }
+      else { for (let i = 0; i < rowH.length; i++) rowH[i] = 1000; }
+    }
+  }
+
+  const wPx = hu(szW);
+  const wrap = el('div', 'tbl-wrap');
+  wrap.style.width = wPx.toFixed(2) + 'px';
+  const table = el('table', 'hwpx-tbl');
+  table.style.width = wPx.toFixed(2) + 'px';
+  const cg = document.createElement('colgroup');
+  colW.forEach((w) => { const c = document.createElement('col'); c.style.width = hu(w).toFixed(2) + 'px'; cg.appendChild(c); });
+  table.appendChild(cg);
+  const tbody = document.createElement('tbody');
+
+  const rowOffset = [0];
+  for (let r = 0; r < rowH.length; r++) rowOffset.push(rowOffset[r] + rowH[r]);
+  const colOffset = [0];
+  for (let c = 0; c < colW.length; c++) colOffset.push(colOffset[c] + colW[c]);
+
+  // group cells by row
+  const byRow = new Map();
+  cells.forEach((c) => { if (!byRow.has(c.row)) byRow.set(c.row, []); byRow.get(c.row).push(c); });
+  const rowList = (rowSel && rowSel.length) ? rowSel.filter((r) => r >= 0 && r < rowH.length) : rowH.map((_, i) => i);
+  const rowSet = new Set(rowList);
+  for (const r of rowList) {
+    const trEl = document.createElement('tr');
+    trEl.style.height = hu(rowH[r]).toFixed(2) + 'px';
+    const rowCells = (byRow.get(r) || []).slice().sort((a, b) => a.col - b.col);
+    for (const c of rowCells) {
+      const td = document.createElement('td');
+      if (c.cs > 1) td.colSpan = c.cs;
+      let rsEff = c.rs;
+      if (c.rs > 1 && rowSel && rowSel.length) {
+        // 분할 렌더링 시 선택된 연속 행만큼만 rowSpan 유지
+        let cnt = 0;
+        for (let k = 0; k < c.rs; k++) { if (rowSet.has(r + k)) cnt++; else break; }
+        rsEff = Math.max(1, cnt);
+      }
+      if (rsEff > 1) td.rowSpan = rsEff;
+      // td 높이는 실제로 차지하는 행 높이 합(rowSpan 포함)
+      let spanHhu = 0;
+      for (let k = 0; k < Math.max(1, rsEff); k++) spanHhu += rowH[r + k] || 0;
+      const tdHhu = spanHhu > 0 ? spanHhu : (c.h || rowH[r]);
+      const bf = styles.bfMap[c.bfId];
+      if (bf) {
+        for (const sd of ['left', 'right', 'top', 'bottom']) {
+          const s = bf.sides[sd];
+          td.style['border' + sd[0].toUpperCase() + sd.slice(1)] = s ? `${s.width.toFixed(2)}px ${s.style} ${s.color}` : 'none';
+        }
+        if (bf.bg) td.style.background = bf.bg;
+      }
+      td.style.height = hu(tdHhu).toFixed(2) + 'px';
+      td.style.padding = '0';
+      td.style.verticalAlign = 'top';
+
+      // inner content
+      const inner = el('div', 'cell-in');
+      inner.dataset.va = c.vertAlign;
+      const cellWpx = hu(c.w || (colOffset[c.col + c.cs] - colOffset[c.col]));
+      const innerW = cellWpx - hu(c.pad.l) - hu(c.pad.r);
+      inner.style.left = hu(c.pad.l).toFixed(2) + 'px';
+      inner.style.top = hu(c.pad.t).toFixed(2) + 'px';
+      inner.style.width = Math.max(0, innerW).toFixed(2) + 'px';
+
+      // render sub paragraphs into inner (relative origin 0,0)
+      let contentH = 0;
+      const innerCtx = Object.assign({}, ctx, {
+        inCell: true, depth: (ctx.depth || 0) + 1,
+        textW: Math.max(0, innerW), textLeft: 0,
+        pageW: Math.max(0, innerW), pageH: hu(tdHhu)
+      });
+      if (c.subList && (innerCtx.depth || 0) < 6) {
+        const subPs = directChildren(c.subList, 'p');
+        for (const sp of subPs) {
+          const res = renderParagraphInto(sp, inner, 0, 0, styles, innerCtx, { noBreak: true });
+          if (res && res.height > contentH) contentH = res.height;
+        }
+      }
+      // vertical align
+      const cellHpx = hu(tdHhu);
+      const innerH = cellHpx - hu(c.pad.t) - hu(c.pad.b);
+      if (c.vertAlign === 'CENTER') {
+        if (contentH < innerH) inner.style.top = (hu(c.pad.t) + (innerH - contentH) / 2).toFixed(2) + 'px';
+      } else if (c.vertAlign === 'BOTTOM') {
+        if (contentH < innerH) inner.style.top = (hu(c.pad.t) + (innerH - contentH)).toFixed(2) + 'px';
+      }
+      inner.style.height = Math.max(contentH, 0).toFixed(2) + 'px';
+      if (inner.childNodes.length) td.appendChild(inner);
+      trEl.appendChild(td);
+    }
+    tbody.appendChild(trEl);
+  }
+  table.appendChild(tbody);
+  wrap.appendChild(table);
+  const selHhu = rowList.reduce((a, r) => a + rowH[r], 0);
+  return { wrap, wPx, hPx: (rowSel && rowSel.length) ? hu(selHhu) : hu(szH), outL: hu(outMargin.l), outR: hu(outMargin.r), outT: hu(outMargin.t), outB: hu(outMargin.b), outTraw: outMargin.t, outBraw: outMargin.b, szW, szH, tblEl, rowH, rowCnt: rowH.length, selHhu };
+}
+
+// ---------- PICTURE ----------
+function buildPicBlock(picEl, styles, ctx) {
+  const cur = firstChild(picEl, 'curSz') || firstChild(picEl, 'sz') || firstChild(picEl, 'orgSz');
+  let wHu = cur ? numAttr(cur, 'width', 0) : 0;
+  let hHu = cur ? numAttr(cur, 'height', 0) : 0;
+  if (!(wHu > 0 && hHu > 0)) {
+    const szE = firstChild(picEl, 'sz');
+    if (szE) { wHu = numAttr(szE, 'width', 0); hHu = numAttr(szE, 'height', 0); }
+  }
+  // find hc:img child (localName 'img')
+  let imgEl = null;
+  for (let ch = picEl.firstChild; ch; ch = ch.nextSibling) {
+    if (ch.nodeType === 1 && ch.localName === 'img') { imgEl = ch; break; }
+  }
+  const ref = imgEl ? imgEl.getAttribute('binaryItemIDRef') : null;
+  if (!ref || !ctx.images.urls[ref]) return null;
+
+  const wPx = hu(wHu), hPx = hu(hHu);
+  const box = el('div', 'pic-box');
+  box.style.width = wPx.toFixed(2) + 'px';
+  box.style.height = hPx.toFixed(2) + 'px';
+  const img = document.createElement('img');
+  img.src = ctx.images.urls[ref];
+  img.alt = '';
+  img.draggable = false;
+
+  // crop (imgClip vs imgDim)
+  const clip = firstChild(picEl, 'imgClip');
+  const dim = firstChild(picEl, 'imgDim');
+  let cropped = false;
+  if (clip && dim) {
+    const cl = numAttr(clip, 'left', 0), cr = numAttr(clip, 'right', 0), ct = numAttr(clip, 'top', 0), cb = numAttr(clip, 'bottom', 0);
+    const dw = numAttr(dim, 'dimwidth', 0), dh = numAttr(dim, 'dimheight', 0);
+    if (dw > 0 && dh > 0 && cr > cl && cb > ct && (cl > 0 || ct > 0 || cr < dw - 0.5 || cb < dh - 0.5)) {
+      const vw = cr - cl, vh = cb - ct;
+      const scaleX = wPx / vw, scaleY = hPx / vh;
+      img.style.width = (dw * scaleX).toFixed(2) + 'px';
+      img.style.height = (dh * scaleY).toFixed(2) + 'px';
+      img.style.position = 'absolute';
+      img.style.left = (-cl * scaleX).toFixed(2) + 'px';
+      img.style.top = (-ct * scaleY).toFixed(2) + 'px';
+      cropped = true;
+    }
+  }
+  if (!cropped) {
+    img.style.width = wPx.toFixed(2) + 'px';
+    img.style.height = hPx.toFixed(2) + 'px';
+  }
+  box.appendChild(img);
+
+  const pos = firstChild(picEl, 'pos');
+  const outM = firstChild(picEl, 'outMargin');
+  const outL = outM ? hu(numAttr(outM, 'left', 0)) : 0;
+  const outT = outM ? hu(numAttr(outM, 'top', 0)) : 0;
+  return {
+    wrap: box, wPx, hPx, outL, outT,
+    outR: outM ? hu(numAttr(outM, 'right', 0)) : 0,
+    outB: outM ? hu(numAttr(outM, 'bottom', 0)) : 0,
+    treatAsChar: pos ? (pos.getAttribute('treatAsChar') !== '0') : true,
+    pos
+  };
+}
+
+// ---------- SHAPE (container / rect / ellipse / line) ----------
+function buildShapeBlock(shapeEl, styles, ctx) {
+  const ln = shapeEl.localName;
+  const cur = firstChild(shapeEl, 'curSz') || firstChild(shapeEl, 'sz') || firstChild(shapeEl, 'orgSz');
+  const wHu = cur ? numAttr(cur, 'width', 0) : 0;
+  const hHu = cur ? numAttr(cur, 'height', 0) : 0;
+  const wPx = hu(wHu), hPx = hu(hHu);
+  const pos = firstChild(shapeEl, 'pos');
+  const outM = firstChild(shapeEl, 'outMargin');
+  const outL = outM ? hu(numAttr(outM, 'left', 0)) : 0;
+  const outT = outM ? hu(numAttr(outM, 'top', 0)) : 0;
+
+  const wrap = el('div', 'shape-box');
+  wrap.style.width = wPx.toFixed(2) + 'px';
+  wrap.style.height = hPx.toFixed(2) + 'px';
+
+  if (ln === 'container') {
+    // group container: render background picture child stretched to container box
+    const kids = [];
+    for (let ch = shapeEl.firstChild; ch; ch = ch.nextSibling) {
+      if (ch.nodeType === 1 && (ch.localName === 'pic' || SHAPE_TAGS.has(ch.localName))) kids.push(ch);
+    }
+    // 1) picture child whose scaled size matches container -> background
+    let bgDrawn = false;
+    for (const k of kids) {
+      if (k.localName !== 'pic') continue;
+      const curK = firstChild(k, 'curSz');
+      const ri = firstChild(k, 'renderingInfo');
+      let kx = 1, ky = 1;
+      if (ri) {
+        const scas = directChildren(ri, 'scaMatrix');
+        if (scas.length >= 2) { kx = numAttr(scas[scas.length - 1], 'e1', 1); ky = numAttr(scas[scas.length - 1], 'e5', 1); }
+      }
+      const kw = curK ? numAttr(curK, 'width', 0) * kx : 0;
+      const kh = curK ? numAttr(curK, 'height', 0) * ky : 0;
+      if (!bgDrawn && kw > wHu * 0.9 && kh > hHu * 0.9) {
+        const pb = buildPicBlockDirect(k, styles, ctx, wPx, hPx);
+        if (pb) { pb.style.position = 'absolute'; pb.style.left = '0'; pb.style.top = '0'; wrap.appendChild(pb); bgDrawn = true; }
+      }
+    }
+    // 2) children with drawText: stack inside container using their own line metrics
+    const textKids = kids.filter((k) => k.localName !== 'pic' && firstChild(k, 'drawText'));
+    // sort by offset.y descending (Hancom stores y inverted)
+    textKids.sort((a, b) => {
+      const oa = firstChild(a, 'offset'), ob = firstChild(b, 'offset');
+      return numAttr(ob, 'y', 0) - numAttr(oa, 'y', 0);
+    });
+    let cursorY = hPx * 0.02;
+    const insetX = wPx * 0.03;
+    for (const k of textKids) {
+      const dt = firstChild(k, 'drawText');
+      const tm = firstChild(dt, 'textMargin');
+      const tmL = tm ? hu(numAttr(tm, 'left', 0)) : 0;
+      const tmT = tm ? hu(numAttr(tm, 'top', 0)) : 0;
+      const tmB = tm ? hu(numAttr(tm, 'bottom', 0)) : 0;
+      const sub = firstChild(dt, 'subList');
+      if (!sub) continue;
+      const block = el('div', 'shape-box');
+      block.style.left = (insetX + tmL).toFixed(2) + 'px';
+      block.style.top = (cursorY + tmT).toFixed(2) + 'px';
+      block.style.width = Math.max(0, wPx - 2 * (insetX + tmL)).toFixed(2) + 'px';
+      let contentH = 0;
+      const subPs = directChildren(sub, 'p');
+      for (const sp of subPs) {
+        const res = renderParagraphInto(sp, block, 0, 0, styles, Object.assign({}, ctx, { inCell: true }), { noBreak: true });
+        if (res && res.height > contentH) contentH = res.height;
+      }
+      block.style.height = contentH.toFixed(2) + 'px';
+      if (block.childNodes.length) wrap.appendChild(block);
+      cursorY += tmT + contentH + tmB + hPx * 0.015;
+    }
+    return { wrap, wPx, hPx, outL, outT, outR: 0, outB: 0, treatAsChar: pos ? (pos.getAttribute('treatAsChar') !== '0') : true, pos };
+  }
+
+  // simple shapes: rect / ellipse
+  const lsh = firstChild(shapeEl, 'lineShape');
+  if (lsh) {
+    const w = numAttr(lsh, 'width', 0) / 100 * PT2PX; // lineShape width is in 1/100 mm -> approx px
+    const styleName = (lsh.getAttribute('style') || 'SOLID').toUpperCase();
+    const color = lsh.getAttribute('color') || '#000000';
+    if (styleName !== 'NONE' && w > 0) {
+      const st = styleName.includes('DASH') ? 'dashed' : styleName.includes('DOT') ? 'dotted' : 'solid';
+      wrap.style.border = `${Math.max(0.6, w).toFixed(2)}px ${st} ${color}`;
+    }
+  }
+  if (ln === 'ellipse') wrap.style.borderRadius = '50%';
+  // fill / brush (winBrush or gradation directly under shape)
+  let fillCss = null;
+  for (let ch = shapeEl.firstChild; ch; ch = ch.nextSibling) {
+    if (ch.nodeType !== 1) continue;
+    if (ch.localName === 'winBrush') {
+      const fc = ch.getAttribute('faceColor');
+      if (fc && fc.toLowerCase() !== 'none') fillCss = fc;
+    } else if (ch.localName === 'gradation') {
+      const colors = [];
+      for (let c = ch.firstChild; c; c = c.nextSibling) if (c.nodeType === 1 && c.localName === 'color') colors.push(c.getAttribute('value') || '#fff');
+      if (colors.length >= 2) fillCss = (ch.getAttribute('type') || '').toUpperCase() === 'RADIAL'
+        ? `radial-gradient(circle at ${numAttr(ch, 'centerX', 50)}% ${numAttr(ch, 'centerY', 50)}%, ${colors.join(', ')})`
+        : `linear-gradient(${numAttr(ch, 'angle', 0)}deg, ${colors.join(', ')})`;
+    }
+  }
+  if (fillCss) wrap.style.background = fillCss;
+
+  // drawText
+  const dt = firstChild(shapeEl, 'drawText');
+  if (dt) {
+    const tm = firstChild(dt, 'textMargin');
+    const tmL = tm ? hu(numAttr(tm, 'left', 0)) : 0;
+    const tmT = tm ? hu(numAttr(tm, 'top', 0)) : 0;
+    const tmB = tm ? hu(numAttr(tm, 'bottom', 0)) : 0;
+    const tmR = tm ? hu(numAttr(tm, 'right', 0)) : 0;
+    const sub = firstChild(dt, 'subList');
+    if (sub) {
+      let contentH = 0;
+      const innerBox = el('div', 'shape-box');
+      innerBox.style.left = tmL.toFixed(2) + 'px';
+      innerBox.style.top = tmT.toFixed(2) + 'px';
+      innerBox.style.width = Math.max(0, wPx - tmL - tmR).toFixed(2) + 'px';
+      for (const sp of directChildren(sub, 'p')) {
+        const res = renderParagraphInto(sp, innerBox, 0, 0, styles, Object.assign({}, ctx, { inCell: true }), { noBreak: true });
+        if (res && res.height > contentH) contentH = res.height;
+      }
+      const innerH = hPx - tmT - tmB;
+      const va = (sub.getAttribute('vertAlign') || 'TOP').toUpperCase();
+      if (va === 'CENTER' && contentH < innerH) innerBox.style.top = (tmT + (innerH - contentH) / 2).toFixed(2) + 'px';
+      else if (va === 'BOTTOM' && contentH < innerH) innerBox.style.top = (tmT + (innerH - contentH)).toFixed(2) + 'px';
+      innerBox.style.height = contentH.toFixed(2) + 'px';
+      if (innerBox.childNodes.length) wrap.appendChild(innerBox);
+    }
+  }
+  return { wrap, wPx, hPx, outL, outT, outR: 0, outB: 0, treatAsChar: pos ? (pos.getAttribute('treatAsChar') !== '0') : true, pos };
+}
+
+function buildPicBlockDirect(picEl, styles, ctx, wPx, hPx) {
+  let imgEl = null;
+  for (let ch = picEl.firstChild; ch; ch = ch.nextSibling) {
+    if (ch.nodeType === 1 && ch.localName === 'img') { imgEl = ch; break; }
+  }
+  const ref = imgEl ? imgEl.getAttribute('binaryItemIDRef') : null;
+  if (!ref || !ctx.images.urls[ref]) return null;
+  const box = el('div', 'pic-box');
+  box.style.width = wPx.toFixed(2) + 'px';
+  box.style.height = hPx.toFixed(2) + 'px';
+  const img = document.createElement('img');
+  img.src = ctx.images.urls[ref];
+  img.alt = '';
+  img.draggable = false;
+  img.style.width = wPx.toFixed(2) + 'px';
+  img.style.height = hPx.toFixed(2) + 'px';
+  box.appendChild(img);
+  return box;
+}
+
+// ---------- BLOCK PLACEMENT ----------
+function alignX(align, lineLeftPx, lineWpx, outerWpx, outLpx) {
+  if (align === 'CENTER') return lineLeftPx + (lineWpx - outerWpx) / 2 + outLpx;
+  if (align === 'RIGHT') return lineLeftPx + lineWpx - outerWpx + outLpx;
+  return lineLeftPx + outLpx;
+}
+
+function placeBlocks(blocks, paraPr, segGeo, target, baseLeft, baseTop, styles, ctx) {
+  // segGeo: {left, top, width, height} in px relative to target's coordinate space (already includes base)
+  for (const b of blocks) {
+    let blk = null;
+    if (b.kind === 'tbl') blk = buildTableBlock(b.el, styles, ctx);
+    else if (b.kind === 'pic') blk = buildPicBlock(b.el, styles, ctx);
+    else if (b.kind === 'shape') blk = buildShapeBlock(b.el, styles, ctx);
+    if (!blk) continue;
+    const posEl = blk.tblEl ? firstChild(blk.tblEl, 'pos') : blk.pos;
+    const isChar = !posEl || posEl.getAttribute('treatAsChar') !== '0';
+    // 글자처럼 취급(treatAsChar) 개체의 horz/vertOffset은 위치 메타데이터(부호 없는 음수 포함)라 사용하지 않음
+    const hOff = (!isChar && posEl) ? hu(numAttr(posEl, 'horzOffset', 0)) : 0;
+    const vOff = (!isChar && posEl) ? hu(numAttr(posEl, 'vertOffset', 0)) : 0;
+    const hRel = posEl ? (posEl.getAttribute('horzRelTo') || 'PARA').toUpperCase() : 'PARA';
+    const vRel = posEl ? (posEl.getAttribute('vertRelTo') || 'PARA').toUpperCase() : 'PARA';
+    const hAlign = posEl ? (posEl.getAttribute('horzAlign') || 'LEFT').toUpperCase() : 'LEFT';
+    const vAlign = posEl ? (posEl.getAttribute('vertAlign') || 'TOP').toUpperCase() : 'TOP';
+    const outerW = blk.wPx + blk.outL + blk.outR;
+    let x, y;
+    if (isChar) {
+      let al = paraPr.align;
+      if (posEl && hAlign && hAlign !== 'LEFT' && posEl.getAttribute('treatAsChar') === '1') {
+        // treatAsChar objects generally follow paragraph alignment
+      }
+      x = alignX(al, segGeo.left, segGeo.width, outerW, blk.outL) + hOff;
+      y = segGeo.top + vOff + blk.outT;
+    } else {
+      // 부동 개체(treatAsChar=0): 기준 영역(쪽/단/문단)에 대한 상대 위치와 정렬
+      let refLeft, refW;
+      if (hRel === 'PAGE') { refLeft = 0; refW = (ctx.pageW || ctx.textW || 0); }
+      else if (hRel === 'COLUMN') { refLeft = baseLeft; refW = (ctx.textW || 0); }
+      else { refLeft = segGeo.left; refW = (segGeo.width > 0 ? segGeo.width : (ctx.textW || 0)); }
+      if (hAlign === 'CENTER') x = refLeft + refW / 2 + hOff - blk.wPx / 2 + blk.outL;
+      else if (hAlign === 'RIGHT') x = refLeft + refW + hOff - blk.wPx - blk.outR + blk.outL;
+      else x = refLeft + hOff + blk.outL;
+      if (vRel === 'PAGE' && ctx.pageH) {
+        if (vAlign === 'CENTER') y = (ctx.pageH / 2) + vOff - blk.hPx / 2 + blk.outT;
+        else if (vAlign === 'BOTTOM') y = ctx.pageH + vOff - blk.hPx - blk.outB + blk.outT;
+        else y = vOff + blk.outT;
+      } else {
+        y = segGeo.top + vOff + blk.outT;
+      }
+    }
+    // 표 캡션 (표 위/아래 설명 줄)
+    if (b.kind === 'tbl') {
+      const capEl = firstChild(b.el, 'caption');
+      if (capEl) {
+        const capSide = (capEl.getAttribute('side') || 'TOP').toUpperCase();
+        const capGap = hu(numAttr(capEl, 'gap', 0));
+        const capSub = firstChild(capEl, 'subList');
+        if (capSub) {
+          const capDiv = el('div', 'shape-box');
+          capDiv.style.left = x.toFixed(2) + 'px';
+          capDiv.style.width = blk.wPx.toFixed(2) + 'px';
+          let contentH = 0;
+          for (const cp of directChildren(capSub, 'p')) {
+            const res = renderParagraphInto(cp, capDiv, 0, 0, styles, Object.assign({}, ctx, { inCell: true }), { noBreak: true });
+            if (res && res.height > contentH) contentH = res.height;
+          }
+          capDiv.style.height = contentH.toFixed(2) + 'px';
+          if (capSide === 'TOP') {
+            capDiv.style.top = y.toFixed(2) + 'px';
+            y = y + contentH + capGap;
+          } else {
+            capDiv.style.top = (y + blk.hPx + blk.outB + capGap).toFixed(2) + 'px';
+          }
+          if (capDiv.childNodes.length) target.appendChild(capDiv);
+        }
+      }
+    }
+    blk.wrap.style.left = x.toFixed(2) + 'px';
+    blk.wrap.style.top = y.toFixed(2) + 'px';
+    target.appendChild(blk.wrap);
+  }
+}
+
+// ---------- PARAGRAPH RENDERING (SINGLE PARAGRAPH; USED IN CELLS / SHAPES) ----------
+function renderParagraphInto(pEl, target, baseLeft, baseTop, styles, ctx, opts = {}) {
+  const pp = styles.paraMap[pEl.getAttribute('paraPrIDRef')] || DEFAULT_PARA;
+  const info = collectParagraph(pEl, styles, ctx && ctx.ctrls ? ctx.ctrls : undefined);
+  const segs = getLines(pEl);
+  if (!segs.length) return { height: 0 };
+  let maxBottom = 0;
+  for (let si = 0; si < segs.length; si++) {
+    const seg = segs[si];
+    const vp = hu(numAttr(seg, 'vertpos', 0));
+    const vs = hu(numAttr(seg, 'vertsize', 0));
+    const hp = hu(numAttr(seg, 'horzpos', 0));
+    const hs = hu(numAttr(seg, 'horzsize', 0));
+    const extra = indentExtraPx(pp, si);
+    const segGeo = { left: baseLeft + hp + extra, top: baseTop + vp, width: Math.max(0, hs - extra), height: vs };
+    if (ctx && ctx.page) {
+      // page-level flow handling (page breaks etc.)
+      preLineHook(seg, vp, si, segs.length, pEl, ctx, opts);
+    }
+    // text line
+    const from = numAttr(seg, 'textpos', 0);
+    const to = (si + 1 < segs.length) ? numAttr(segs[si + 1], 'textpos', info.chars.length) : info.chars.length;
+    if (info.chars.length && to > from) {
+      const lnEl = buildLineEl(info.chars, from, to, pp, (si === segs.length - 1), styles);
+      if (lnEl) {
+        placeLine(lnEl, segGeo.left, segGeo.top, segGeo.width, segGeo.height, pp.align, lnEl._justify);
+        const spHu = Math.max(0, numAttr(seg, 'spacing', 0));
+        lnEl.dataset.pitch = (vs + hu(spHu)).toFixed(2);
+        target.appendChild(lnEl);
+      }
+    }
+    // blocks (attach on first segment)
+    if (si === 0 && info.blocks.length && !opts._blocksDone) {
+      placeBlocks(info.blocks, pp, segGeo, target, baseLeft, baseTop, styles, ctx);
+      opts._blocksDone = true;
+    }
+    if (vp + vs > maxBottom) maxBottom = vp + vs;
+  }
+  return { height: maxBottom };
+}
+
+// page flow hook: called before placing each line; may trigger new page.
+function preLineHook(seg, vpPx, si, segCount, pEl, ctx, opts) {
+  const st = ctx.docState;
+  const vpHu = vpPx / K;
+  /**
+   * NOTE: vpPx passed here is already px; keep raw hu compare through px/K.
+   */
+  if (st.pendingExplicitBreak) {
+    st.pendingExplicitBreak = false;
+    // already on fresh page
+  } else if (st.lastLineVpHu !== null && vpHu < st.lastLineVpHu - 5) {
+    // natural page break (Hancom vertpos resets per page)
+    newDocPage(st, ctx.secState);
+  }
+  st.lastLineVpHu = vpHu;
+  // adjust ctx.page reference for new page DOM target: caller uses ctx.pageEl (live reference object)
+}
+
+// ---------- PARAGRAPH-RELATIVE (FLOW) LAYOUT ----------
+// 일부 HWPX(다른 도구/버전에서 저장된 문서)는 각 문단의 lineseg vertpos가 페이지 누적값이 아니라
+// 문단 시작 기준(거의 모든 문단이 0)으로 기록된다. 이 경우 문단 높이를 쌓아가며 흐름 배치한다.
+function detectParagraphRelativeLayout(topPs) {
+  let n = 0, zeroFirst = 0, pairs = 0, resets = 0, prevLast = null;
+  for (const p of topPs) {
+    const segs = getLines(p);
+    if (!segs.length) continue;
+    const first = numAttr(segs[0], 'vertpos', 0);
+    const last = segs[segs.length - 1];
+    const lastBottom = numAttr(last, 'vertpos', 0) + numAttr(last, 'vertsize', 0);
+    if (Math.abs(first) < 5) zeroFirst++;
+    if (prevLast !== null) { pairs++; if (first < prevLast - 5) resets++; }
+    prevLast = lastBottom;
+    n++;
+  }
+  if (n < 4) return false;
+  return (zeroFirst / n >= 0.7) && (pairs > 0) && (resets / pairs >= 0.7);
+}
+
+function paragraphFlowHeightHu(segs) {
+  let maxEnd = 0;
+  for (const seg of segs) {
+    const vp = numAttr(seg, 'vertpos', 0);
+    const vs = numAttr(seg, 'vertsize', 0);
+    let sp = numAttr(seg, 'spacing', 0);
+    if (sp < 0) sp = 0;
+    maxEnd = Math.max(maxEnd, vp + vs + sp);
+  }
+  return maxEnd;
+}
+
+function renderRelativeSection(st, secState, topPs) {
+  const styles = st.styles, images = st.images;
+  let cursorHu = 0;
+  let prevNextHu = 0; // 직전 문단의 문단 아래 간격(paraPr.next, HWPUNIT)
+  const pageCtx = () => {
+    const geo = st.curPage.geo;
+    return { styles, images, textW: geo.bodyW, textLeft: geo.bodyX, pageW: geo.wPx, pageH: geo.hPx };
+  };
+
+  for (let pi = 0; pi < topPs.length; pi++) {
+    const pEl = topPs[pi];
+    const pp = styles.paraMap[pEl.getAttribute('paraPrIDRef')] || DEFAULT_PARA;
+    const info = collectParagraph(pEl, styles, []);
+    const segs = getLines(pEl);
+    const hasPB = (pEl.getAttribute('pageBreak') === '1' || pEl.getAttribute('columnBreak') === '1');
+    let broke = false;
+    if (hasPB && st.curPage.hasContent) {
+      newDocPage(st, secState);
+      cursorHu = 0; prevNextHu = 0; broke = true;
+    }
+    // 표/글상자 안에 들어 있는 컨트롤(쪽번호·머리말/꼬리말·번호 재시작·첫 쪽 감춤)까지 이 쪽에 적용
+    handleCtrls(collectCtrlEls(pEl), st, secState);
+    if (!segs.length) {
+      if (info.blocks.length) {
+        const geo = st.curPage.geo;
+        placeBlocks(info.blocks, pp, { left: geo.bodyX, top: geo.bodyY + hu(cursorHu), width: geo.bodyW, height: 0 },
+          st.curPage.pgEl, geo.bodyX, geo.bodyY, styles, pageCtx());
+        st.curPage.hasContent = true;
+        prevNextHu = pp.next || 0;
+      }
+      continue;
+    }
+
+    // 문단 간격(prev/next): 문단 상대 좌표 문서에서는 lineseg vertpos가 문단 내부 기준이라
+    // 문단 사이 간격을 여기서 따로 반영한다(둘 중 큰 값 적용 — 한글 문단 간격 규칙).
+    if (!broke && cursorHu > 0) {
+      const gapHu = Math.max(pp.prev || 0, prevNextHu || 0);
+      if (gapHu > 0) {
+        if (cursorHu + gapHu > st.curPage.geo.capHu + 0.5 && st.curPage.hasContent) { newDocPage(st, secState); cursorHu = 0; }
+        else cursorHu += gapHu;
+      }
+    }
+    let capHu = st.curPage.geo.capHu;
+
+    const hasVisibleText = info.chars.some((c) => c.ch && c.ch !== '\u200B' && c.ch.trim() !== '');
+    const tblBlocks = info.blocks.filter((b) => b.kind === 'tbl');
+
+    if (tblBlocks.length === 1 && !hasVisibleText) {
+      // 표 문단: 남은 공간에 맞으면 통째로, 넘치면 행 단위로 나누어 다음 쪽에 이어 붙인다(머리행 반복).
+      const tblEl = tblBlocks[0].el;
+      const full = buildTableBlock(tblEl, styles, pageCtx(), null);
+      const rowH = full.rowH;
+      const rowCnt = rowH.length;
+      const outT = full.outTraw, outB = full.outBraw;
+      const seg0 = segs[0];
+      const hp = hu(numAttr(seg0, 'horzpos', 0));
+      const hs = hu(numAttr(seg0, 'horzsize', 0));
+      const extra0 = indentExtraPx(pp, 0);
+      const lineW = Math.max(0, hs - extra0);
+      const spRaw = numAttr(segs[segs.length - 1], 'spacing', 0);
+      const trailSp = spRaw > 0 ? spRaw : 0;
+      const fullHeight = outT + rowH.reduce((a, b) => a + b, 0) + outB;
+
+      if (cursorHu + fullHeight <= capHu + 0.5) {
+        const geo = st.curPage.geo;
+        const outerW = full.wPx + full.outL + full.outR;
+        const x = alignX(pp.align, geo.bodyX + hp + extra0, lineW, outerW, full.outL);
+        const y = geo.bodyY + hu(cursorHu) + full.outT;
+        full.wrap.style.left = x.toFixed(2) + 'px';
+        full.wrap.style.top = y.toFixed(2) + 'px';
+        st.curPage.pgEl.appendChild(full.wrap);
+        st.curPage.hasContent = true;
+        cursorHu += fullHeight + trailSp;
+        prevNextHu = pp.next || 0;
+        continue;
+      }
+
+      const repeat = tblEl.getAttribute('repeatHeader') === '1' && rowCnt > 1;
+      const headerRow = repeat ? 0 : -1;
+      let nextRow = 0;
+      let firstSeg = true;
+      while (nextRow < rowCnt) {
+        const sel = [];
+        let used = outT + outB;
+        let r = nextRow;
+        if (!firstSeg && headerRow >= 0) {
+          sel.push(headerRow);
+          used += rowH[headerRow];
+        }
+        if (firstSeg && headerRow === 0 && nextRow === 0) {
+          sel.push(0);
+          used += rowH[0];
+          r = 1;
+        }
+        const remaining = st.curPage.geo.capHu - cursorHu;
+        let added = 0;
+        while (r < rowCnt && used + rowH[r] <= remaining + 0.5) {
+          sel.push(r); used += rowH[r]; r++; added++;
+        }
+        if (added === 0) {
+          if (st.curPage.hasContent && cursorHu > 0) {
+            newDocPage(st, secState);
+            cursorHu = 0;
+            continue;
+          }
+          if (r < rowCnt) { sel.push(r); used += rowH[r]; r++; }
+          else if (nextRow < rowCnt) { sel.push(nextRow); used += rowH[nextRow]; r = nextRow + 1; }
+        }
+        const geoNow = st.curPage.geo;
+        const part = buildTableBlock(tblEl, styles, pageCtx(), sel);
+        const outerW = part.wPx + part.outL + part.outR;
+        const x = alignX(pp.align, geoNow.bodyX + hp + extra0, lineW, outerW, part.outL);
+        const y = geoNow.bodyY + hu(cursorHu) + part.outT;
+        part.wrap.style.left = x.toFixed(2) + 'px';
+        part.wrap.style.top = y.toFixed(2) + 'px';
+        st.curPage.pgEl.appendChild(part.wrap);
+        st.curPage.hasContent = true;
+        cursorHu += used;
+        nextRow = r;
+        firstSeg = false;
+        if (nextRow < rowCnt) {
+          newDocPage(st, secState);
+          cursorHu = 0;
+        }
+      }
+      cursorHu += trailSp;
+      prevNextHu = pp.next || 0;
+      continue;
+    }
+
+    // 일반 문단(필요 시 줄 단위로 쪽 넘김)
+    const paraH = paragraphFlowHeightHu(segs);
+    if (cursorHu + paraH > capHu + 0.5 && st.curPage.hasContent && paraH <= capHu + 0.5) {
+      newDocPage(st, secState);
+      cursorHu = 0;
+    }
+    let pageBaseHu = cursorHu;
+    for (let si = 0; si < segs.length; si++) {
+      const seg = segs[si];
+      const vp = numAttr(seg, 'vertpos', 0);
+      const vs = numAttr(seg, 'vertsize', 0);
+      if (pageBaseHu + vp + vs > st.curPage.geo.capHu + 0.5 && st.curPage.hasContent) {
+        newDocPage(st, secState);
+        pageBaseHu = -vp;
+      }
+      const geo = st.curPage.geo;
+      const hp = hu(numAttr(seg, 'horzpos', 0));
+      const hs = hu(numAttr(seg, 'horzsize', 0));
+      const extra = indentExtraPx(pp, si);
+      const lineLeft = geo.bodyX + hp + extra;
+      const lineTop = geo.bodyY + hu(pageBaseHu + vp);
+      const lineW = Math.max(0, hs - extra);
+      const from = numAttr(seg, 'textpos', 0);
+      const to = (si + 1 < segs.length) ? numAttr(segs[si + 1], 'textpos', info.chars.length) : info.chars.length;
+      if (info.chars.length && to > from) {
+        const lnEl = buildLineEl(info.chars, from, to, pp, (si === segs.length - 1), styles);
+        if (lnEl) {
+          placeLine(lnEl, lineLeft, lineTop, lineW, hu(vs), pp.align, lnEl._justify);
+          const spHu = Math.max(0, numAttr(seg, 'spacing', 0));
+          lnEl.dataset.pitch = (vs + hu(spHu)).toFixed(2);
+          st.curPage.pgEl.appendChild(lnEl);
+          st.curPage.hasContent = true;
+        }
+      }
+      if (si === 0 && info.blocks.length) {
+        placeBlocks(info.blocks, pp, { left: lineLeft, top: lineTop, width: lineW, height: hu(vs) },
+          st.curPage.pgEl, geo.bodyX, geo.bodyY, styles, pageCtx());
+        st.curPage.hasContent = true;
+      }
+    }
+    cursorHu = pageBaseHu + paraH;
+    prevNextHu = pp.next || 0;
+  }
+}
+
+// ---------- DOCUMENT BUILD ----------
+function newDocPage(st, secState) {
+  const cfg = secState.cfg;
+  st.pageSeq++;
+  st.displayNum++;
+  const geo = computePageGeom(cfg, st.pageSeq);
+  const pg = el('div', 'pg');
+  pg.dataset.w = String(geo.wPx);
+  pg.dataset.h = String(geo.hPx);
+  pg.style.width = geo.wPx.toFixed(2) + 'px';
+  pg.style.height = geo.hPx.toFixed(2) + 'px';
+  const shell = el('div', 'page-shell');
+  shell.style.width = geo.wPx + 'px';
+  shell.style.height = geo.hPx + 'px';
+  const badge = el('div', 'page-num-badge');
+  badge.textContent = `${st.pageSeq}쪽`;
+  shell.appendChild(pg);
+  shell.appendChild(badge);
+  st.viewer.appendChild(shell);
+
+  const page = {
+    seq: st.pageSeq, cfg, geo, sec: secState, pgEl: pg, shellEl: shell,
+    displayNum: st.displayNum, hidePageNum: false, hideHeader: false, hideFooter: false, hasContent: false
+  };
+  st.pages.push(page);
+  st.curPage = page;
+  st.lastLineVpHu = null;
+  st.pendingExplicitBreak = false;
+  return page;
+}
+
+function handleCtrls(ctrls, st, secState) {
+  if (!ctrls || !ctrls.length) return;
+  if (!st.settings) st.settings = { pageNum: null, header: null, footer: null };
+  for (const c of ctrls) {
+    const ln = c.localName;
+    if (ln === 'pageNum') {
+      secState.pageNum = {
+        pos: (c.getAttribute('pos') || 'BOTTOM_CENTER').toUpperCase(),
+        sideChar: c.getAttribute('sideChar') || '',
+        formatType: (c.getAttribute('formatType') || 'DIGIT').toUpperCase()
+      };
+      if (secState.pageNumFromSeq == null) secState.pageNumFromSeq = st.curPage.seq;
+      st.settings.pageNum = secState.pageNum; // 이후 섹션에도 쪽번호 설정 상속
+    } else if (ln === 'pageHiding') {
+      if (c.getAttribute('hidePageNum') === '1') st.curPage.hidePageNum = true;
+      if (c.getAttribute('hideHeader') === '1') st.curPage.hideHeader = true;
+      if (c.getAttribute('hideFooter') === '1') st.curPage.hideFooter = true;
+    } else if (ln === 'newNum') {
+      const numType = (c.getAttribute('numType') || 'PAGE').toUpperCase();
+      if (numType === 'PAGE') {
+        const n = numAttr(c, 'num', 1);
+        st.displayNum = n;
+        st.curPage.displayNum = n;
+      }
+    } else if (ln === 'header') {
+      secState.header = c;
+      st.settings.header = c;
+    } else if (ln === 'footer') {
+      secState.footer = c;
+      st.settings.footer = c;
+    }
+  }
+}
+
+function formatPageNumber(num, cfg) {
+  let body;
+  if (cfg.formatType === 'ROMAN') body = toRoman(num);
+  else if (cfg.formatType === 'ROMAN_SMALL') body = toRoman(num).toLowerCase();
+  else body = String(num);
+  const sc = cfg.sideChar || '';
+  return sc ? (sc + ' ' + body + ' ' + sc) : body;
+}
+function toRoman(n) {
+  const map = [[10, 'X'], [9, 'IX'], [5, 'V'], [4, 'IV'], [1, 'I']];
+  let s = '';
+  for (const [v, t] of map) { while (n >= v) { s += t; n -= v; } }
+  return s;
+}
+
+function addPageNumbers(st) {
+  for (const page of st.pages) {
+    const sec = page.sec;
+    if (!sec.pageNum) continue;
+    if (sec.pageNumFromSeq != null && page.seq < sec.pageNumFromSeq) continue;
+    if (page.hidePageNum) continue;
+    const cfg = sec.pageNum;
+    const txt = formatPageNumber(page.displayNum, cfg);
+    const d = el('div', 'ln');
+    d.style.whiteSpace = 'pre';
+    const lt = el('span', 'lt');
+    const sp = makeSpan(txt, { pt: 10, color: '#000000', bold: false, sup: false, ul: null, strike: null, relSz: 100, spacing: 0, fontFamily: '"Noto Sans KR","Noto Sans CJK KR","Malgun Gothic","Apple SD Gothic Neo",sans-serif' });
+    lt.appendChild(sp); d.appendChild(lt);
+    const pc = page.geo || page.cfg;
+    const sizePx = 10 * PT2PX;
+    d.style.height = sizePx.toFixed(2) + 'px';
+    d.style.lineHeight = sizePx.toFixed(2) + 'px';
+    d.style.width = '100%';
+    d.style.margin = '0';
+    if (cfg.pos === 'BOTTOM_CENTER') {
+      d.style.left = '0'; d.style.bottom = hu(pc.mB).toFixed(2) + 'px'; d.style.textAlign = 'center';
+    } else if (cfg.pos === 'BOTTOM_LEFT') {
+      d.style.left = hu(pc.mL).toFixed(2) + 'px'; d.style.bottom = hu(pc.mB).toFixed(2) + 'px'; d.style.width = 'auto';
+    } else if (cfg.pos === 'BOTTOM_RIGHT') {
+      d.style.right = hu(pc.mR).toFixed(2) + 'px'; d.style.bottom = hu(pc.mB).toFixed(2) + 'px'; d.style.width = 'auto';
+    } else if (cfg.pos === 'TOP_CENTER') {
+      d.style.left = '0'; d.style.top = hu(pc.mT).toFixed(2) + 'px'; d.style.textAlign = 'center';
+    } else if (cfg.pos === 'TOP_LEFT') {
+      d.style.left = hu(pc.mL).toFixed(2) + 'px'; d.style.top = hu(pc.mT).toFixed(2) + 'px'; d.style.width = 'auto';
+    } else if (cfg.pos === 'TOP_RIGHT') {
+      d.style.right = hu(pc.mR).toFixed(2) + 'px'; d.style.top = hu(pc.mT).toFixed(2) + 'px'; d.style.width = 'auto';
+    } else {
+      d.style.left = '0'; d.style.bottom = hu(pc.mB).toFixed(2) + 'px'; d.style.textAlign = 'center';
+    }
+    page.pgEl.appendChild(d);
+  }
+}
+
+function addHeaderFooter(st) {
+  for (const page of st.pages) {
+    const sec = page.sec;
+    const geo = page.geo || page.cfg;
+    for (const which of ['header', 'footer']) {
+      const ctrl = sec[which];
+      if (!ctrl) continue;
+      if (which === 'header' && page.hideHeader) continue;
+      if (which === 'footer' && page.hideFooter) continue;
+      // applyPageType(ODD/EVEN/BOTH): 쪽수 패리티에 따라 적용 여부 확인
+      const apt = (ctrl.getAttribute('applyPageType') || 'BOTH').toUpperCase();
+      const isEven = (page.seq % 2 === 0);
+      if (apt === 'ODD' && isEven) continue;
+      if (apt === 'EVEN' && !isEven) continue;
+      const sub = firstChild(ctrl, 'subList');
+      if (!sub) continue;
+      const subPs = directChildren(sub, 'p');
+      // check any text
+      let hasText = false;
+      for (const p of subPs) if ((p.textContent || '').trim()) { hasText = true; break; }
+      if (!hasText) continue;
+      const box = el('div', 'shape-box');
+      if (which === 'header') {
+        // 머리말 영역 = [top, top+header]
+        box.style.left = geo.bodyX.toFixed(2) + 'px';
+        box.style.top = hu(geo.mT).toFixed(2) + 'px';
+        box.style.width = geo.bodyW.toFixed(2) + 'px';
+      } else {
+        // 꼬리말 영역 = [pageH-(bottom+footer), pageH-footer]
+        box.style.left = geo.bodyX.toFixed(2) + 'px';
+        box.style.top = geo.ftrTop.toFixed(2) + 'px';
+        box.style.width = geo.bodyW.toFixed(2) + 'px';
+      }
+      const ctx2 = Object.assign({}, st.ctxTemplate, { page: null, docState: null, textW: geo.bodyW, textLeft: geo.bodyX, pageW: geo.wPx, pageH: geo.hPx });
+      let maxH = 0;
+      for (const sp of subPs) {
+        const res = renderParagraphInto(sp, box, 0, 0, st.styles, ctx2, { noBreak: true });
+        if (res && res.height > maxH) maxH = res.height;
+      }
+      box.style.height = maxH.toFixed(2) + 'px';
+      if (box.childNodes.length) page.pgEl.appendChild(box);
+    }
+  }
+}
+
+// ---------- ABSOLUTE SECTION RENDERING (한글이 계산한 페이지 누적 vertpos 사용) ----------
+function renderAbsoluteSection(st, secState, topPs) {
+  const styles = st.styles, images = st.images;
+  for (let pi = 0; pi < topPs.length; pi++) {
+    const pEl = topPs[pi];
+    const pp = styles.paraMap[pEl.getAttribute('paraPrIDRef')] || DEFAULT_PARA;
+    const info = collectParagraph(pEl, styles, []);
+    const segs = getLines(pEl);
+    const hasPB = (pEl.getAttribute('pageBreak') === '1' || pEl.getAttribute('columnBreak') === '1');
+    const firstVp = segs.length ? numAttr(segs[0], 'vertpos', 0) : null;
+    let broke = false;
+    if (hasPB && st.curPage.hasContent) {
+      newDocPage(st, secState);
+      broke = true;
+    }
+    // 자연 쪽 나눔(vertpos가 페이지 누적값이라 다음 쪽에서 0 부근으로 리셋됨)
+    if (!broke && firstVp !== null && st.lastLineVpHu !== null && firstVp < st.lastLineVpHu - 5) {
+      newDocPage(st, secState);
+      broke = true;
+    }
+    // 컨트롤은 실제로 이 문단이 놓이는 쪽에 적용 (표/글상자 안 컨트롤 포함)
+    handleCtrls(collectCtrlEls(pEl), st, secState);
+
+    if (!segs.length) {
+      if (info.blocks.length) {
+        const geo = st.curPage.geo;
+        const ctx = { styles, images, textW: geo.bodyW, textLeft: geo.bodyX, pageW: geo.wPx, pageH: geo.hPx };
+        placeBlocks(info.blocks, pp, { left: geo.bodyX, top: geo.bodyY, width: geo.bodyW, height: 0 },
+          st.curPage.pgEl, geo.bodyX, geo.bodyY, styles, ctx);
+        st.curPage.hasContent = true;
+      }
+      continue;
+    }
+
+    for (let si = 0; si < segs.length; si++) {
+      const seg = segs[si];
+      const vpHuRaw = numAttr(seg, 'vertpos', 0);
+      if (si > 0 && st.lastLineVpHu !== null && vpHuRaw < st.lastLineVpHu - 5) {
+        newDocPage(st, secState);
+      }
+      st.lastLineVpHu = vpHuRaw;
+      const page = st.curPage;
+      const geo = page.geo;
+      const vp = hu(vpHuRaw);
+      const vs = hu(numAttr(seg, 'vertsize', 0));
+      const hp = hu(numAttr(seg, 'horzpos', 0));
+      const hs = hu(numAttr(seg, 'horzsize', 0));
+      const extra = indentExtraPx(pp, si);
+      const lineLeft = geo.bodyX + hp + extra;
+      const lineTop = geo.bodyY + vp;
+      const lineW = Math.max(0, hs - extra);
+
+      const from = numAttr(seg, 'textpos', 0);
+      const to = (si + 1 < segs.length) ? numAttr(segs[si + 1], 'textpos', info.chars.length) : info.chars.length;
+      if (info.chars.length && to > from) {
+        const lnEl = buildLineEl(info.chars, from, to, pp, (si === segs.length - 1), styles);
+        if (lnEl) {
+          placeLine(lnEl, lineLeft, lineTop, lineW, vs, pp.align, lnEl._justify);
+          const spHu = Math.max(0, numAttr(seg, 'spacing', 0));
+          lnEl.dataset.pitch = (vs + hu(spHu)).toFixed(2);
+          page.pgEl.appendChild(lnEl);
+          page.hasContent = true;
+        }
+      }
+      if (si === 0 && info.blocks.length) {
+        const ctx = { styles, images, textW: geo.bodyW, textLeft: geo.bodyX, pageW: geo.wPx, pageH: geo.hPx };
+        placeBlocks(info.blocks, pp, { left: lineLeft, top: lineTop, width: lineW, height: vs },
+          page.pgEl, geo.bodyX, geo.bodyY, styles, ctx);
+        page.hasContent = true;
+      }
+      if (!page.hasContent) page.hasContent = true;
+    }
+  }
+}
+
+// ---------- MAIN OPEN ----------
+async function openHwpxFile(file) {
+  if (!isAllowedFile(file.name)) {
+    showToast('HWPX/HWP 파일만 열 수 있습니다.');
+    return;
+  }
+  if (file.name && file.name.toLowerCase().endsWith('.hwp')) {
+    showToast('구버전 .hwp 파일은 지원하지 않습니다. 한글에서 .hwpx로 저장 후 열어주세요.', 4500);
+    return;
+  }
+  if (!window.JSZip) {
+    showToast('오프라인 상태이거나 JSZip이 로드되지 않았습니다.');
+    return;
+  }
+  showToast('문서를 여는 중...', 5000);
+  revokeAllObjectUrls();
+
+  try {
+    const buf = await file.arrayBuffer();
+    const zip = await JSZip.loadAsync(buf);
+
+    const hdrFile = zip.file('Contents/header.xml');
+    const secNames = Object.keys(zip.files)
+      .filter((k) => /^Contents\/section\d+\.xml$/i.test(k))
+      .sort((a, b) => parseInt(a.match(/section(\d+)\.xml$/i)[1], 10) - parseInt(b.match(/section(\d+)\.xml$/i)[1], 10));
+    if (!secNames.length) throw new Error('올바른 HWPX 파일(Contents/section0.xml)이 아닙니다.');
+
+    const parser = new DOMParser();
+    const styles = hdrFile
+      ? parseHeaderXml(parser.parseFromString(await hdrFile.async('string'), 'application/xml'))
+      : parseHeaderXml(parser.parseFromString('<header><refList/></header>', 'application/xml'));
+
+    const secDocs = [];
+    const imgRefs = new Set();
+    for (const sn of secNames) {
+      const sDoc = parser.parseFromString(await zip.files[sn].async('string'), 'application/xml');
+      secDocs.push({ name: sn, doc: sDoc });
+      const imgEls = sDoc.getElementsByTagNameNS('*', 'img');
+      for (let i = 0; i < imgEls.length; i++) {
+        const r = imgEls[i].getAttribute('binaryItemIDRef');
+        if (r) imgRefs.add(r);
+      }
+    }
+    const images = createImageLoader(zip);
+    await images.ensureRefs(Array.from(imgRefs));
+
+    const viewer = document.getElementById('viewerWrap');
+    viewer.innerHTML = '';
+    document.getElementById('landing').style.display = 'none';
+    document.getElementById('subbar').classList.add('show');
+    document.getElementById('btnPrint').style.display = 'inline-flex';
+    viewer.classList.add('show');
+
+    const st = {
+      viewer, styles, images, pages: [], pageSeq: 0, displayNum: 0,
+      curPage: null, lastLineVpHu: null, pendingExplicitBreak: false,
+      ctxTemplate: null,
+      settings: { pageNum: null, header: null, footer: null }
+    };
+    docState = st;
+
+    for (const { doc: sDoc } of secDocs) {
+      const cfg = extractSectionConfig(sDoc);
+      // 섹션별 설정이 없으면 이전 섹션의 쪽번호/머리말/꼬리말 설정을 상속
+      // (한글은 쪽번호 설정을 문서 첫 섹션에만 저장하기도 하며, 이후 섹션에도 같은 번호가 이어진다)
+      const secState = {
+        cfg, pageNum: st.settings.pageNum, pageNumFromSeq: null,
+        header: st.settings.header, footer: st.settings.footer
+      };
+      newDocPage(st, secState);
+      const g0 = st.curPage.geo;
+      st.ctxTemplate = { styles, images, textW: g0.bodyW, textLeft: g0.bodyX, pageW: g0.wPx, pageH: g0.hPx, page: true };
+
+      const topPs = directChildren(sDoc.documentElement, 'p');
+      if (detectParagraphRelativeLayout(topPs)) {
+        renderRelativeSection(st, secState, topPs);
+      } else {
+        renderAbsoluteSection(st, secState, topPs);
+      }
+    }
+
+    addPageNumbers(st);
+    addHeaderFooter(st);
+
+    const modTxt = file.lastModified ? ` · 수정 ${fmtDateTime(file.lastModified)}` : '';
+    document.getElementById('docInfo').textContent = `${file.name} (${st.pages.length}쪽${modTxt})`;
+    zoomMode = 'fit';
+    document.getElementById('zFit').classList.add('active');
+    document.getElementById('z100').classList.remove('active');
+    fitAllLines();
+    setTimeout(applyScale, 30);
+    try { await saveRecentFile(file, { pages: st.pages.length }); refreshRecentList(); } catch (_) {}
+    showToast(`문서를 열었습니다 (${st.pages.length}쪽)`, 2000);
+  } catch (err) {
+    console.error(err);
+    showToast('열기 실패: ' + err.message, 4000);
+  }
+}
+</script>
+</body>
+</html>
