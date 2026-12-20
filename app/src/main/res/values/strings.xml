@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">문서 빠른검색</string>
-    <string name="search_hint">파일명, 초성(예: ㅂㄱㅅ), 폴더명 검색...</string>
+    <string name="search_hint_doc">문서명, 초성(예: ㅂㄱㅅ), 폴더명 검색...</string>
+    <string name="search_hint_img">이미지 파일명, 초성, 폴더명(예: KakaoTalk) 검색...</string>
 </resources>

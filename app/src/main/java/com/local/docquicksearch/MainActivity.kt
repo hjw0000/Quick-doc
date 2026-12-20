@@ -17,6 +17,7 @@ import android.text.TextWatcher
 import android.view.View
 import android.widget.Button
 import android.widget.EditText
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
@@ -41,6 +42,10 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnClear: TextView
     private lateinit var btnSort: TextView
     private lateinit var btnRefresh: TextView
+    private lateinit var btnModeDoc: TextView
+    private lateinit var btnModeImg: TextView
+    private lateinit var docFilterScroll: HorizontalScrollView
+    private lateinit var imgFilterScroll: HorizontalScrollView
     private lateinit var tvStatus: TextView
     private lateinit var tvEmpty: TextView
     private lateinit var permissionView: LinearLayout
@@ -49,18 +54,35 @@ class MainActivity : AppCompatActivity() {
     private lateinit var swipeRefresh: SwipeRefreshLayout
     private lateinit var recyclerView: RecyclerView
 
+    // Document chips
     private lateinit var chipAll: TextView
     private lateinit var chipPdf: TextView
     private lateinit var chipHwp: TextView
+    private lateinit var chipWord: TextView
     private lateinit var chipExcel: TextView
     private lateinit var chipPpt: TextView
 
+    // Image chips
+    private lateinit var chipImgAll: TextView
+    private lateinit var chipImgJpg: TextView
+    private lateinit var chipImgPng: TextView
+    private lateinit var chipImgOther: TextView
+
     private lateinit var adapter: DocAdapter
-    private var allDocs: List<DocItem> = emptyList()
-    private var selectedCategory: DocCategory = DocCategory.ALL
+    private var currentMode: SearchMode = SearchMode.DOCUMENT
+    private var docItems: List<DocItem> = emptyList()
+    private var imgItems: List<DocItem> = emptyList()
+    private var hasScannedDocs: Boolean = false
+    private var hasScannedImgs: Boolean = false
+
+    private var selectedDocCategory: DocCategory = DocCategory.ALL
+    private var selectedImgCategory: DocCategory = DocCategory.IMG_ALL
     private var currentSort: SortOrder = SortOrder.DATE_DESC
-    private var lastScanElapsedMs: Long = 0L
-    private var lastScanTimeMs: Long = 0L
+
+    private var lastDocElapsedMs: Long = 0L
+    private var lastImgElapsedMs: Long = 0L
+    private var lastDocScanTimeMs: Long = 0L
+    private var lastImgScanTimeMs: Long = 0L
 
     private val uiScope = CoroutineScope(Dispatchers.Main + Job())
     private var scanJob: Job? = null
@@ -72,6 +94,7 @@ class MainActivity : AppCompatActivity() {
         bindViews()
         setupRecycler()
         setupListeners()
+        updateModeUi()
         updateChipStyles()
     }
 
@@ -80,13 +103,16 @@ class MainActivity : AppCompatActivity() {
         if (hasStoragePermission()) {
             permissionView.visibility = View.GONE
             contentView.visibility = View.VISIBLE
-            if (allDocs.isEmpty() || System.currentTimeMillis() - lastScanTimeMs > 15_000L) {
-                startScan()
+            val now = System.currentTimeMillis()
+            if (currentMode == SearchMode.DOCUMENT) {
+                if (!hasScannedDocs || now - lastDocScanTimeMs > 15_000L) startScan(SearchMode.DOCUMENT)
+            } else {
+                if (!hasScannedImgs || now - lastImgScanTimeMs > 15_000L) startScan(SearchMode.IMAGE)
             }
         } else {
             permissionView.visibility = View.VISIBLE
             contentView.visibility = View.GONE
-            tvStatus.text = "권한 허용 후 문서를 검색할 수 있습니다."
+            tvStatus.text = "권한 허용 후 문서 및 이미지를 검색할 수 있습니다."
         }
     }
 
@@ -95,6 +121,10 @@ class MainActivity : AppCompatActivity() {
         btnClear = findViewById(R.id.btnClear)
         btnSort = findViewById(R.id.btnSort)
         btnRefresh = findViewById(R.id.btnRefresh)
+        btnModeDoc = findViewById(R.id.btnModeDoc)
+        btnModeImg = findViewById(R.id.btnModeImg)
+        docFilterScroll = findViewById(R.id.docFilterScroll)
+        imgFilterScroll = findViewById(R.id.imgFilterScroll)
         tvStatus = findViewById(R.id.tvStatus)
         tvEmpty = findViewById(R.id.tvEmpty)
         permissionView = findViewById(R.id.permissionView)
@@ -106,8 +136,14 @@ class MainActivity : AppCompatActivity() {
         chipAll = findViewById(R.id.chipAll)
         chipPdf = findViewById(R.id.chipPdf)
         chipHwp = findViewById(R.id.chipHwp)
+        chipWord = findViewById(R.id.chipWord)
         chipExcel = findViewById(R.id.chipExcel)
         chipPpt = findViewById(R.id.chipPpt)
+
+        chipImgAll = findViewById(R.id.chipImgAll)
+        chipImgJpg = findViewById(R.id.chipImgJpg)
+        chipImgPng = findViewById(R.id.chipImgPng)
+        chipImgOther = findViewById(R.id.chipImgOther)
     }
 
     private fun setupRecycler() {
@@ -122,17 +158,18 @@ class MainActivity : AppCompatActivity() {
     private fun setupListeners() {
         btnGrantPermission.setOnClickListener { requestStoragePermission() }
 
+        btnModeDoc.setOnClickListener { switchMode(SearchMode.DOCUMENT) }
+        btnModeImg.setOnClickListener { switchMode(SearchMode.IMAGE) }
+
         btnRefresh.setOnClickListener {
-            if (hasStoragePermission()) startScan() else requestStoragePermission()
+            if (hasStoragePermission()) startScan(currentMode) else requestStoragePermission()
         }
 
         swipeRefresh.setOnRefreshListener {
-            if (hasStoragePermission()) startScan() else swipeRefresh.isRefreshing = false
+            if (hasStoragePermission()) startScan(currentMode) else swipeRefresh.isRefreshing = false
         }
 
-        btnClear.setOnClickListener {
-            etSearch.setText("")
-        }
+        btnClear.setOnClickListener { etSearch.setText("") }
 
         etSearch.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
@@ -153,63 +190,140 @@ class MainActivity : AppCompatActivity() {
             applyFilterAndSort()
         }
 
-        chipAll.setOnClickListener { selectCategory(DocCategory.ALL) }
-        chipPdf.setOnClickListener { selectCategory(DocCategory.PDF) }
-        chipHwp.setOnClickListener { selectCategory(DocCategory.HWP) }
-        chipExcel.setOnClickListener { selectCategory(DocCategory.EXCEL) }
-        chipPpt.setOnClickListener { selectCategory(DocCategory.PPT) }
+        chipAll.setOnClickListener { selectDocCategory(DocCategory.ALL) }
+        chipPdf.setOnClickListener { selectDocCategory(DocCategory.PDF) }
+        chipHwp.setOnClickListener { selectDocCategory(DocCategory.HWP) }
+        chipWord.setOnClickListener { selectDocCategory(DocCategory.WORD) }
+        chipExcel.setOnClickListener { selectDocCategory(DocCategory.EXCEL) }
+        chipPpt.setOnClickListener { selectDocCategory(DocCategory.PPT) }
+
+        chipImgAll.setOnClickListener { selectImgCategory(DocCategory.IMG_ALL) }
+        chipImgJpg.setOnClickListener { selectImgCategory(DocCategory.IMG_JPG) }
+        chipImgPng.setOnClickListener { selectImgCategory(DocCategory.IMG_PNG) }
+        chipImgOther.setOnClickListener { selectImgCategory(DocCategory.IMG_OTHER) }
     }
 
-    private fun selectCategory(cat: DocCategory) {
-        selectedCategory = cat
+    private fun switchMode(mode: SearchMode) {
+        if (currentMode == mode) return
+        currentMode = mode
+        updateModeUi()
+        updateChipStyles()
+
+        if (!hasStoragePermission()) return
+
+        if (mode == SearchMode.DOCUMENT && !hasScannedDocs) {
+            startScan(SearchMode.DOCUMENT)
+        } else if (mode == SearchMode.IMAGE && !hasScannedImgs) {
+            startScan(SearchMode.IMAGE)
+        } else {
+            applyFilterAndSort()
+            recyclerView.scrollToPosition(0)
+        }
+    }
+
+    private fun updateModeUi() {
+        val isDoc = (currentMode == SearchMode.DOCUMENT)
+        btnModeDoc.setBackgroundResource(if (isDoc) R.drawable.bg_mode_selected else R.drawable.bg_mode_normal)
+        btnModeDoc.setTextColor(if (isDoc) 0xFFFFFFFF.toInt() else 0xFFCBD5E1.toInt())
+
+        btnModeImg.setBackgroundResource(if (!isDoc) R.drawable.bg_mode_selected else R.drawable.bg_mode_normal)
+        btnModeImg.setTextColor(if (!isDoc) 0xFFFFFFFF.toInt() else 0xFFCBD5E1.toInt())
+
+        docFilterScroll.visibility = if (isDoc) View.VISIBLE else View.GONE
+        imgFilterScroll.visibility = if (!isDoc) View.VISIBLE else View.GONE
+        etSearch.setHint(if (isDoc) R.string.search_hint_doc else R.string.search_hint_img)
+    }
+
+    private fun selectDocCategory(cat: DocCategory) {
+        selectedDocCategory = cat
+        updateChipStyles()
+        applyFilterAndSort()
+    }
+
+    private fun selectImgCategory(cat: DocCategory) {
+        selectedImgCategory = cat
         updateChipStyles()
         applyFilterAndSort()
     }
 
     private fun updateChipStyles() {
-        val pairs = listOf(
+        val docPairs = listOf(
             chipAll to DocCategory.ALL,
             chipPdf to DocCategory.PDF,
             chipHwp to DocCategory.HWP,
+            chipWord to DocCategory.WORD,
             chipExcel to DocCategory.EXCEL,
             chipPpt to DocCategory.PPT
         )
-        for ((view, cat) in pairs) {
-            val selected = (cat == selectedCategory)
+        for ((view, cat) in docPairs) {
+            val selected = (cat == selectedDocCategory)
             view.setBackgroundResource(if (selected) R.drawable.bg_chip_selected else R.drawable.bg_chip_normal)
             view.setTextColor(
-                ContextCompat.getColor(
-                    this,
-                    if (selected) android.R.color.white else R.color.text_primary
-                )
+                ContextCompat.getColor(this, if (selected) android.R.color.white else R.color.text_primary)
+            )
+        }
+
+        val imgPairs = listOf(
+            chipImgAll to DocCategory.IMG_ALL,
+            chipImgJpg to DocCategory.IMG_JPG,
+            chipImgPng to DocCategory.IMG_PNG,
+            chipImgOther to DocCategory.IMG_OTHER
+        )
+        for ((view, cat) in imgPairs) {
+            val selected = (cat == selectedImgCategory)
+            view.setBackgroundResource(if (selected) R.drawable.bg_chip_selected else R.drawable.bg_chip_normal)
+            view.setTextColor(
+                ContextCompat.getColor(this, if (selected) android.R.color.white else R.color.text_primary)
             )
         }
     }
 
-    private fun startScan() {
+    private fun startScan(mode: SearchMode) {
         scanJob?.cancel()
         swipeRefresh.isRefreshing = true
-        tvStatus.text = "스마트폰 문서를 스캔하는 중..."
+        tvStatus.text = if (mode == SearchMode.DOCUMENT) {
+            "스마트폰 문서를 스캔하는 중..."
+        } else {
+            "스마트폰 이미지를 스캔하는 중..."
+        }
 
         scanJob = uiScope.launch {
             val start = System.currentTimeMillis()
             val scanned = withContext(Dispatchers.IO) {
-                DocumentScanner.scanAllDocuments()
+                if (mode == SearchMode.DOCUMENT) DocumentScanner.scanDocuments()
+                else DocumentScanner.scanImages()
             }
-            lastScanElapsedMs = System.currentTimeMillis() - start
-            lastScanTimeMs = System.currentTimeMillis()
-            allDocs = scanned
+            val elapsed = System.currentTimeMillis() - start
+            val now = System.currentTimeMillis()
+            if (mode == SearchMode.DOCUMENT) {
+                docItems = scanned
+                hasScannedDocs = true
+                lastDocElapsedMs = elapsed
+                lastDocScanTimeMs = now
+            } else {
+                imgItems = scanned
+                hasScannedImgs = true
+                lastImgElapsedMs = elapsed
+                lastImgScanTimeMs = now
+            }
             swipeRefresh.isRefreshing = false
-            applyFilterAndSort()
+            if (currentMode == mode) {
+                applyFilterAndSort()
+            }
         }
     }
 
     private fun applyFilterAndSort() {
+        val isDoc = (currentMode == SearchMode.DOCUMENT)
+        val sourceList = if (isDoc) docItems else imgItems
+        val selectedCat = if (isDoc) selectedDocCategory else selectedImgCategory
+        val allCat = if (isDoc) DocCategory.ALL else DocCategory.IMG_ALL
+
         val rawQuery = etSearch.text?.toString()?.trim() ?: ""
         val tokens = if (rawQuery.isEmpty()) emptyList() else rawQuery.split(Regex("\\s+"))
 
-        val filtered = allDocs.filter { item ->
-            if (selectedCategory != DocCategory.ALL && item.category != selectedCategory) {
+        val filtered = sourceList.filter { item ->
+            if (selectedCat != allCat && item.category != selectedCat) {
                 return@filter false
             }
             if (tokens.isEmpty()) return@filter true
@@ -233,11 +347,13 @@ class MainActivity : AppCompatActivity() {
         adapter.submitList(sorted)
         tvEmpty.visibility = if (sorted.isEmpty()) View.VISIBLE else View.GONE
 
-        val secStr = String.format(Locale.US, "%.2f초", lastScanElapsedMs / 1000.0)
-        tvStatus.text = if (rawQuery.isEmpty() && selectedCategory == DocCategory.ALL) {
-            "전체 문서 ${allDocs.size}건 ($secStr)"
+        val elapsed = if (isDoc) lastDocElapsedMs else lastImgElapsedMs
+        val secStr = String.format(Locale.US, "%.2f초", elapsed / 1000.0)
+        val label = if (isDoc) "문서" else "이미지"
+        tvStatus.text = if (rawQuery.isEmpty() && selectedCat == allCat) {
+            "전체 $label ${sourceList.size}건 ($secStr)"
         } else {
-            "검색 결과 ${sorted.size}건 / 전체 ${allDocs.size}건"
+            "검색 결과 ${sorted.size}건 / 전체 $label ${sourceList.size}건"
         }
     }
 
@@ -266,7 +382,7 @@ class MainActivity : AppCompatActivity() {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             try {
-                startActivity(Intent.createChooser(fallback, "이 문서를 열 앱 선택"))
+                startActivity(Intent.createChooser(fallback, "이 파일을 열 앱 선택"))
             } catch (_: Exception) {
                 Toast.makeText(this, "이 형식을 열 수 있는 앱이 설치되어 있지 않습니다.", Toast.LENGTH_LONG).show()
             }
@@ -281,7 +397,7 @@ class MainActivity : AppCompatActivity() {
             putExtra(Intent.EXTRA_STREAM, uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-        startActivity(Intent.createChooser(intent, "문서 공유"))
+        startActivity(Intent.createChooser(intent, "파일 공유"))
     }
 
     private fun showDocumentOptions(item: DocItem) {

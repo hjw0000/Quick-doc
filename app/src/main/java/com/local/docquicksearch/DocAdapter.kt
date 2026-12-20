@@ -4,6 +4,7 @@ import android.graphics.drawable.GradientDrawable
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.widget.ImageView
 import android.widget.TextView
 import androidx.core.content.ContextCompat
 import androidx.recyclerview.widget.RecyclerView
@@ -31,35 +32,52 @@ class DocAdapter(
     }
 
     override fun onBindViewHolder(holder: DocViewHolder, position: Int) {
-        val item = items[position]
-        holder.bind(item)
+        holder.bind(items[position])
     }
 
     override fun getItemCount(): Int = items.size
 
     inner class DocViewHolder(itemView: View) : RecyclerView.ViewHolder(itemView) {
         private val tvBadge: TextView = itemView.findViewById(R.id.tvBadge)
+        private val ivThumb: ImageView = itemView.findViewById(R.id.ivThumb)
         private val tvName: TextView = itemView.findViewById(R.id.tvName)
         private val tvFolder: TextView = itemView.findViewById(R.id.tvFolder)
         private val tvMeta: TextView = itemView.findViewById(R.id.tvMeta)
 
+        init {
+            ivThumb.clipToOutline = true
+        }
+
         fun bind(item: DocItem) {
-            tvBadge.text = item.ext.uppercase(Locale.ROOT)
-            val colorRes = when (item.category) {
-                DocCategory.PDF -> R.color.badge_pdf
-                DocCategory.HWP -> R.color.badge_hwp
-                DocCategory.EXCEL -> R.color.badge_xls
-                DocCategory.PPT -> R.color.badge_ppt
-                DocCategory.ALL -> R.color.navy_primary
-            }
-            val bg = tvBadge.background.mutate()
-            if (bg is GradientDrawable) {
-                bg.setColor(ContextCompat.getColor(itemView.context, colorRes))
+            if (item.isImage) {
+                tvBadge.visibility = View.GONE
+                ivThumb.visibility = View.VISIBLE
+                ThumbnailLoader.load(ivThumb, item.file)
+                tvMeta.text = "${item.ext.uppercase(Locale.ROOT)}  ·  ${formatSize(item.sizeBytes)}  ·  ${dateFmt.format(Date(item.lastModified))}"
+            } else {
+                ivThumb.visibility = View.GONE
+                ivThumb.tag = null
+                ivThumb.setImageDrawable(null)
+                tvBadge.visibility = View.VISIBLE
+
+                tvBadge.text = item.ext.uppercase(Locale.ROOT)
+                val colorRes = when (item.category) {
+                    DocCategory.PDF -> R.color.badge_pdf
+                    DocCategory.HWP -> R.color.badge_hwp
+                    DocCategory.WORD -> R.color.badge_word
+                    DocCategory.EXCEL -> R.color.badge_xls
+                    DocCategory.PPT -> R.color.badge_ppt
+                    else -> R.color.navy_primary
+                }
+                val bg = tvBadge.background.mutate()
+                if (bg is GradientDrawable) {
+                    bg.setColor(ContextCompat.getColor(itemView.context, colorRes))
+                }
+                tvMeta.text = "${formatSize(item.sizeBytes)}  ·  ${dateFmt.format(Date(item.lastModified))}"
             }
 
             tvName.text = item.name
             tvFolder.text = item.relativeFolder
-            tvMeta.text = "${formatSize(item.sizeBytes)}  ·  ${dateFmt.format(Date(item.lastModified))}"
 
             itemView.setOnClickListener { onClick(item) }
             itemView.setOnLongClickListener {

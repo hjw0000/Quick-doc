@@ -2,8 +2,13 @@ package com.local.docquicksearch
 
 import java.io.File
 
+enum class SearchMode {
+    DOCUMENT, IMAGE
+}
+
 enum class DocCategory {
-    ALL, PDF, HWP, EXCEL, PPT
+    ALL, PDF, HWP, WORD, EXCEL, PPT,
+    IMG_ALL, IMG_JPG, IMG_PNG, IMG_OTHER
 }
 
 enum class SortOrder(val label: String) {
@@ -19,6 +24,7 @@ data class DocItem(
     val nameChosung: String,
     val ext: String,
     val category: DocCategory,
+    val isImage: Boolean,
     val relativeFolder: String,
     val folderLower: String,
     val sizeBytes: Long,
