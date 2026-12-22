@@ -17,15 +17,6 @@
 
 ---
 
-## 📱 실행 화면 미리보기
-
-| 문서 검색 모드 | 초성 검색 (`ㅂㄱㅅ`) | 본문 포함 검색 (v4.0) | 이미지 검색 모드 | HWPX 내장 뷰어 |
-| :---: | :---: | :---: | :---: | :---: |
-| <img src="docs/screenshot-main.png" width="200" alt="문서 검색 모드 화면"> | <img src="docs/screenshot-chosung.png" width="200" alt="초성 검색 화면"> | <img src="docs/screenshot-body.png" width="200" alt="본문 포함 검색 화면"> | <img src="docs/screenshot-image.png" width="200" alt="이미지 검색 모드 화면"> | <img src="docs/screenshot-viewer.png" width="200" alt="HWPX 내장 뷰어 화면"> |
-| 상단 `📄 문서 검색` 모드에서 확장자 배지와 함께 문서를 최신순으로 표시. 검색창 아래에 **`본문 포함 OFF`** 토글과 **`색인 관리`** 버튼(기본 OFF = 파일명 검색만) | 검색창에 `ㅂㄱㅅ`을 입력하면 '보고서'가 들어간 문서만 초성 매칭으로 필터링 | **`본문 포함 ON`**일 때 파일명·초성뿐 아니라 문서 본문에서도 검색 — 결과 카드에 **앞 30자 ~ 뒤 50자 스니펫 + 검색어 노랗게 강조** (`[HWP 미리보기]`는 구형 HWP `PrvText` 폴백) | `🖼️ 이미지 검색` 모드로 전환하면 썸네일 미리보기와 함께 이미지만 검색 (본문 바는 문서 모드에서만 표시) | `.hwpx`를 터치하면 외부 앱 없이 앱 안에서 A4 서식 그대로 열림 — 화면맞춤·100%·확대/축소, 인쇄/PDF, 다른 앱 |
-
----
-
 ## ✨ v4.0 주요 업데이트
 
 ### 🔎 선택형(Opt-in) 오프라인 본문 검색
@@ -149,10 +140,4 @@ app/src/main/
     DocAdapter.kt                 RecyclerView 어댑터 (배지 / 썸네일, 본문 스니펫 + 검색어 하이라이트)
     KoreanChosung.kt              한글 초성 검색 처리
   res/                            레이아웃(activity_main·activity_hwpx_viewer·item_document)·색상·문자열·drawable
-docs/
-  screenshot-main.png             실행 화면: 문서 검색 모드 (v4.0 본문 포함 바)
-  screenshot-chosung.png          실행 화면: 초성 검색
-  screenshot-body.png             (v4.0) 실행 화면: 본문 포함 ON 검색 + 스니펫/하이라이트
-  screenshot-image.png            실행 화면: 이미지 검색 모드 (썸네일)
-  screenshot-viewer.png           실행 화면: HWPX 내장 뷰어
 ```
